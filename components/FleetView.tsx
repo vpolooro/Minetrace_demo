@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Plus,
   Search,
+  Truck,
   Upload,
   X,
 } from 'lucide-react';
@@ -185,11 +186,27 @@ export function FleetView({
             setErrorMsg('');
             setShowNewModal(true);
           }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0 self-start lg:self-auto"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 self-start lg:self-auto shadow-xs"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Alta Vehículo / Máquina</span>
         </button>
+      </div>
+
+      {/* Unified Fleet Cards Header */}
+      <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
+        <div>
+          <h2 className="text-base font-semibold text-white flex items-center gap-2">
+            <Truck className="h-5 w-5 text-amber-400" aria-hidden="true" />
+            <span>Parque de Vehículos y Maquinaria Móvil</span>
+          </h2>
+          <p className="text-xs text-slate-300 mt-0.5">
+            Ficha técnica por matrícula, bastidor, conductor asignado, zona y estado de operatividad
+          </p>
+        </div>
+        <div className="text-xs font-mono font-medium text-slate-200 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-md self-start sm:self-auto">
+          {filteredUnits.length} unidades listadas
+        </div>
       </div>
 
       {/* Unified Fleet Cards Grid */}

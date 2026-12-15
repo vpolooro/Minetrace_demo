@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getErpUserFromRequest } from '@/lib/auth';
-import { createWorker, updateWorker } from '@/lib/db';
+import { createWorker, deleteWorker, updateWorker } from '@/lib/db';
 import {
   sanitizeImageUrl,
   sanitizeInt,
@@ -24,6 +24,11 @@ export async function POST(req: NextRequest) {
     const full_name = sanitizeText(body.full_name, 120);
     const work_center = sanitizeText(body.work_center, 100);
     const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+    const status = ['activo', 'baja', 'baja_enfermedad', 'vacaciones'].includes(body.status)
+      ? body.status
+      : body.active === false
+        ? 'baja'
+        : 'activo';
 
     if (!employee_code || !full_name || !work_center) {
       return NextResponse.json(
@@ -49,7 +54,8 @@ export async function POST(req: NextRequest) {
         Math.max(1, sanitizePositiveNumber(body.daily_contract_hours, 8)),
       ),
       photo_url: sanitizeImageUrl(body.photo_url),
-      active: body.active === false ? false : true,
+      active: status === 'activo',
+      status,
       pin: pin || undefined,
     });
 
@@ -83,6 +89,10 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    const status = ['activo', 'baja', 'baja_enfermedad', 'vacaciones'].includes(body.status)
+      ? body.status
+      : undefined;
+
     const updated = await updateWorker(id, {
       employee_code:
         body.employee_code !== undefined && sanitizeText(body.employee_code, 32)
@@ -105,7 +115,8 @@ export async function PATCH(req: NextRequest) {
           : undefined,
       photo_url:
         body.photo_url !== undefined ? sanitizeImageUrl(body.photo_url) : undefined,
-      active: typeof body.active === 'boolean' ? body.active : undefined,
+      status,
+      active: status !== undefined ? status === 'activo' : typeof body.active === 'boolean' ? body.active : undefined,
       new_pin: newPin || undefined,
       clear_pin: body.clear_pin === true,
     });
@@ -114,5 +125,28 @@ export async function PATCH(req: NextRequest) {
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'No se pudo actualizar el trabajador.';
     return NextResponse.json({ error: msg }, { status: 400 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const session = getErpUserFromRequest(req, ['administrador']);
+  if (!session) {
+    return NextResponse.json(
+      { error: 'Solo el administrador puede eliminar trabajadores.' },
+      { status: 403 },
+    );
+  }
+
+  try {
+    const body = await req.json();
+    const id = sanitizeInt(body.id, 0);
+    if (id <= 0) {
+      return NextResponse.json({ error: 'ID de trabajador inválido.' }, { status: 400 });
+    }
+    await deleteWorker(id);
+    return NextResponse.json({ deleted: true, id });
+  } catch (error) {
+    console.error('Error deleting worker:', error);
+    return NextResponse.json({ error: 'No se pudo eliminar el trabajador.' }, { status: 500 });
   }
 }

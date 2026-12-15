@@ -66,13 +66,14 @@ export async function POST(req: NextRequest) {
       work_date: sanitizeDateStr(body.work_date),
       work_center,
       role_performed: sanitizeRoleCode(body.role_performed, 'planta'),
+      labor: sanitizeText(body.labor, 100),
       work_zone: sanitizeText(body.work_zone, 120) || work_center,
       used_equipment: sanitizeText(body.used_equipment, 255),
       used_unit_ids: sanitizeUnitIds(body.used_unit_ids),
       shift_label: sanitizeText(body.shift_label, 60) || 'Mañana (07:00-15:00)',
       clock_in,
       clock_out,
-      break_minutes: Math.min(240, sanitizeInt(body.break_minutes, 30)),
+      break_minutes: 0,
       status: clock_out === null && status === 'completado' ? 'en_jornada' : status,
       notes: sanitizeText(body.notes, 255),
       manual_worked_hours,
@@ -135,6 +136,7 @@ export async function PATCH(req: NextRequest) {
           body.role_performed !== undefined
             ? sanitizeRoleCode(body.role_performed, 'planta')
             : undefined,
+        labor: body.labor !== undefined ? sanitizeText(body.labor, 100) : undefined,
         work_zone: body.work_zone !== undefined ? sanitizeText(body.work_zone, 120) : undefined,
         used_equipment:
           body.used_equipment !== undefined ? sanitizeText(body.used_equipment, 255) : undefined,
@@ -150,10 +152,7 @@ export async function PATCH(req: NextRequest) {
               ? sanitizeTimeHHMM(body.clock_out, '15:30')
               : null
             : undefined,
-        break_minutes:
-          body.break_minutes !== undefined
-            ? Math.min(240, sanitizeInt(body.break_minutes, 30))
-            : undefined,
+        break_minutes: 0,
         status: nextStatus,
         notes: body.notes !== undefined ? sanitizeText(body.notes, 255) : undefined,
         manual_worked_hours,
@@ -162,7 +161,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const clockOut = sanitizeTimeHHMM(body.clock_out, '15:30');
-    const breakMinutes = Math.min(240, sanitizeInt(body.break_minutes, 30));
+    const breakMinutes = 0;
     const notes = body.notes !== undefined ? sanitizeText(body.notes, 255) : undefined;
     const usedEquipment =
       body.used_equipment !== undefined ? sanitizeText(body.used_equipment, 255) : undefined;

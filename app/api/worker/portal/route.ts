@@ -114,6 +114,7 @@ export async function POST(req: NextRequest) {
         body.role_performed,
         portalData.worker.role_type || 'planta',
       ),
+      labor: sanitizeText(body.labor, 100),
       work_zone: work_zone || work_center,
       used_equipment,
       used_unit_ids,
@@ -121,13 +122,7 @@ export async function POST(req: NextRequest) {
         sanitizeText(body.shift_label, 60) || portalData.worker.scheduled_shift,
       clock_in,
       clock_out,
-      break_minutes: Math.min(
-        240,
-        sanitizeInt(
-          body.break_minutes,
-          portalData.settings.presence.default_break_minutes,
-        ),
-      ),
+      break_minutes: 0,
       status: clock_out === null ? 'en_jornada' : status,
       notes: sanitizeText(body.notes, 255),
       manual_worked_hours,
@@ -159,7 +154,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'ID de fichaje inválido.' }, { status: 400 });
     }
     const clockOut = sanitizeTimeHHMM(body.clock_out, '15:30');
-    const breakMinutes = Math.min(240, sanitizeInt(body.break_minutes, 30));
+    const breakMinutes = 0;
     const notes = body.notes !== undefined ? sanitizeText(body.notes, 255) : undefined;
     const usedEquipment =
       body.used_equipment !== undefined ? sanitizeText(body.used_equipment, 255) : undefined;

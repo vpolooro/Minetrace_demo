@@ -1,0 +1,44 @@
+version: '3.8'
+
+services:
+  db:
+    image: mariadb:11.2
+    container_name: minetrace_db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root_password_secure
+      MYSQL_DATABASE: minetrace_erp
+      MYSQL_USER: erp_user
+      MYSQL_PASSWORD: erp_password_secure
+    ports:
+      - "3306:3306"
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mariadb-admin", "ping", "-h", "localhost", "-u", "root", "-proot_password_secure"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: minetrace_app
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - MARIADB_HOST=db
+      - MARIADB_PORT=3306
+      - MARIADB_USER=erp_user
+      - MARIADB_PASSWORD=erp_password_secure
+      - MARIADB_DATABASE=minetrace_erp
+      - JWT_SECRET=change_this_jwt_secret_to_something_random
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  mariadb_data:

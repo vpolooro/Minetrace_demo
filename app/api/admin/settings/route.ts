@@ -80,6 +80,10 @@ export async function PUT(req: NextRequest) {
         work_centers: sanitizeStringArray(body.general?.work_centers, 100),
         work_zones: sanitizeStringArray(body.general?.work_zones, 120),
         worker_roles: sanitizeWorkerRoles(body.general?.worker_roles),
+        worker_labores: sanitizeStringArray(
+          body.general?.worker_labores ?? DEFAULT_ERP_SETTINGS.general.worker_labores,
+          100,
+        ),
       },
       app_config: {
         app_name: sanitizeText(body.app_config?.app_name, 80) || 'CanteraGestión',

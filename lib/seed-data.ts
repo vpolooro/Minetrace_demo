@@ -50,6 +50,15 @@ export const DEFAULT_ERP_SETTINGS: ErpSettings = {
         active: true,
       },
     ],
+    worker_labores: [
+      'Extracción y Arranque en Frente',
+      'Carga de Camiones y Bañeras',
+      'Operación de Planta de Áridos (Trituración y Cribado)',
+      'Mantenimiento Mecánico y Asistencia',
+      'Transporte Exterior y Rutas',
+      'Control de Báscula y Albaranes',
+      'Labores Generales de Cantera',
+    ],
   },
   app_config: {
     app_name: 'CanteraGestión',
@@ -807,6 +816,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         scheduled_shift: '07:00 - 15:00',
         daily_contract_hours: 8,
         active: true,
+        status: 'activo' as const,
       },
       {
         id: 2,
@@ -817,6 +827,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         scheduled_shift: '07:00 - 15:00',
         daily_contract_hours: 8,
         active: true,
+        status: 'activo' as const,
       },
       {
         id: 3,
@@ -827,6 +838,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         scheduled_shift: '07:00 - 15:00',
         daily_contract_hours: 8,
         active: true,
+        status: 'activo' as const,
       },
       {
         id: 4,
@@ -837,6 +849,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         scheduled_shift: '06:30 - 15:30',
         daily_contract_hours: 8,
         active: true,
+        status: 'activo' as const,
       },
       {
         id: 5,
@@ -847,6 +860,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         scheduled_shift: '07:00 - 15:00',
         daily_contract_hours: 8,
         active: true,
+        status: 'activo' as const,
       },
       {
         id: 6,
@@ -857,6 +871,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         scheduled_shift: '14:00 - 22:00',
         daily_contract_hours: 8,
         active: true,
+        status: 'activo' as const,
       },
       {
         id: 7,
@@ -867,6 +882,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         scheduled_shift: '08:00 - 16:30',
         daily_contract_hours: 8,
         active: true,
+        status: 'activo' as const,
       },
       {
         id: 8,
@@ -877,6 +893,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         scheduled_shift: '08:00 - 16:00',
         daily_contract_hours: 8,
         active: true,
+        status: 'activo' as const,
       },
     ],
     attendanceLogs: [
@@ -886,6 +903,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         work_date: '2026-12-15',
         work_center: 'Cantera Norte · Frente Calizo',
         role_performed: 'maquinista',
+        labor: 'Extracción y Arranque en Frente',
         work_zone: 'Frente Calizo Nivel 2',
         used_equipment: 'MAQ-01 · Caterpillar 390D L Excavadora Orugas',
         used_unit_ids: [1],
@@ -904,6 +922,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         work_date: '2026-12-15',
         work_center: 'Explanada Acopios y Báscula',
         role_performed: 'maquinista',
+        labor: 'Carga de Camiones y Bañeras',
         work_zone: 'Explanada Acopios & Báscula 1',
         used_equipment: 'MAQ-02 · Komatsu WA500-8 Pala Cargadora',
         used_unit_ids: [2],
@@ -922,6 +941,7 @@ export function createInitialSeedData(): Omit<ErpSnapshot, 'storageEngine'> {
         work_date: '2026-12-15',
         work_center: 'Planta Trituración y Cribado',
         role_performed: 'planta',
+        labor: 'Operación de Planta de Áridos (Trituración y Cribado)',
         work_zone: 'Línea Primaria Metso C120 + Criba S3',
         used_equipment: 'Machacadora Primaria Metso C120',
         used_unit_ids: [],

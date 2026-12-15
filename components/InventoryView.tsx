@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  BarChart3,
   CheckCircle2,
+  Layers,
   Plus,
   Search,
   SlidersHorizontal,
@@ -24,24 +26,10 @@ export function InventoryView({
 }) {
   const [search, setSearch] = useState('');
   const [movementFilter, setMovementFilter] = useState<'todos' | MovementType>('todos');
-  const [showNewStockpile, setShowNewStockpile] = useState(false);
+  const [chartMetric, setChartMetric] = useState<'m3' | 'tons'>('m3');
   const [showNewMovement, setShowNewMovement] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-
-  // Stockpile form state (m³ is default primary input; tons computed from m³ × density)
-  const [spForm, setSpForm] = useState({
-    code: '',
-    material_name: '',
-    granulometry: '',
-    zone_location: '',
-    current_m3: '0',
-    density_t_m3: '1.60',
-    max_capacity_tons: '12000',
-    min_alert_tons: '2000',
-    unit_price_eur: '12.50',
-    unit_cost_eur: '6.20',
-  });
 
   // Movement form state (defaults to volume in m³; tons computed from stockpile density)
   const [mvForm, setMvForm] = useState({
@@ -69,12 +57,29 @@ export function InventoryView({
     movementFilter === 'todos' ? true : mv.movement_type === movementFilter,
   );
 
-  const spM3Num = Number(spForm.current_m3);
-  const spDensityNum = Number(spForm.density_t_m3);
-  const computedSpTons =
-    Number.isFinite(spM3Num) && spM3Num >= 0 && Number.isFinite(spDensityNum) && spDensityNum > 0
-      ? Math.round(spM3Num * spDensityNum * 100) / 100
-      : 0;
+  const [mvSortField, setMvSortField] = useState<'movement_date' | 'movement_type' | 'reference_doc'>('movement_date');
+  const [mvSortDir, setMvSortDir] = useState<'asc' | 'desc'>('desc');
+
+  function handleMvSort(field: typeof mvSortField) {
+    if (mvSortField === field) {
+      setMvSortDir(mvSortDir === 'asc' ? 'desc' : 'asc');
+    } else {
+      setMvSortField(field);
+      setMvSortDir('desc');
+    }
+  }
+
+  const sortedMovements = [...filteredMovements].sort((a, b) => {
+    let valA: any = a[mvSortField];
+    let valB: any = b[mvSortField];
+    if (typeof valA === 'string') {
+      valA = valA.toLowerCase();
+      valB = (valB as string).toLowerCase();
+    }
+    if (valA < valB) return mvSortDir === 'asc' ? -1 : 1;
+    if (valA > valB) return mvSortDir === 'asc' ? 1 : -1;
+    return 0;
+  });
 
   const selectedMvStockpile =
     data.stockpiles.find((s) => String(s.id) === mvForm.stockpile_id) ?? data.stockpiles[0];
@@ -87,44 +92,6 @@ export function InventoryView({
     Number.isFinite(mvM3Num) && mvM3Num > 0
       ? Math.round(mvM3Num * mvDensity * 100) / 100
       : 0;
-
-  async function handleCreateStockpile(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitting(true);
-    setErrorMsg('');
-    try {
-      const res = await erpFetch('/api/erp/stockpiles', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...spForm,
-          current_m3: spForm.current_m3,
-          density_t_m3: spForm.density_t_m3,
-          current_tons: computedSpTons,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Error al crear acopio');
-      setShowNewStockpile(false);
-      setSpForm({
-        code: '',
-        material_name: '',
-        granulometry: '',
-        zone_location: '',
-        current_m3: '0',
-        density_t_m3: '1.60',
-        max_capacity_tons: '12000',
-        min_alert_tons: '2000',
-        unit_price_eur: '12.50',
-        unit_cost_eur: '6.20',
-      });
-      await onRefresh();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error inesperado');
-    } finally {
-      setSubmitting(false);
-    }
-  }
 
   async function handleCreateMovement(e: React.FormEvent) {
     e.preventDefault();
@@ -203,22 +170,330 @@ export function InventoryView({
               setErrorMsg('');
               setShowNewMovement(true);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 shadow-xs transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Registrar Movimiento</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setErrorMsg('');
-              setShowNewStockpile(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-300 text-slate-800 bg-white rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Nuevo Acopio</span>
-          </button>
+        </div>
+      </div>
+
+      {/* Vertical Column Bar Chart for All Stockpiles */}
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden space-y-5">
+        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
+          <div>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <BarChart3 className="h-5 w-5 text-amber-400" aria-hidden="true" />
+              <span>Gráfica de Existencias por Acopio (Barras Verticales)</span>
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Comparativa de todos los acopios ({data.stockpiles.length}) con columnas verticales y código de color individual
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-300 font-medium hidden sm:inline">Ver por:</span>
+            <div className="inline-flex items-center p-1 bg-slate-950/80 border border-slate-800 rounded-md">
+              <button
+                type="button"
+                onClick={() => setChartMetric('m3')}
+                className={`px-3 py-1 text-xs font-bold rounded transition-colors whitespace-nowrap ${
+                  chartMetric === 'm3'
+                    ? 'bg-amber-500 text-slate-950 shadow-xs'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Volumen (m³)
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartMetric('tons')}
+                className={`px-3 py-1 text-xs font-bold rounded transition-colors whitespace-nowrap ${
+                  chartMetric === 'tons'
+                    ? 'bg-amber-500 text-slate-950 shadow-xs'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Toneladas (t)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-5 pt-0 space-y-5">
+          {/* Global Summary Badge */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 bg-slate-50 border border-slate-200 rounded-md text-xs">
+          <div className="flex items-center gap-4 text-slate-600">
+            <span>
+              Total Acopios: <strong className="text-slate-900 font-mono">{data.stockpiles.length}</strong>
+            </span>
+            <span>
+              Volumen Total: <strong className="text-slate-900 font-mono">{formatNumber(data.stockpiles.reduce((a, s) => a + (s.current_m3 > 0 ? s.current_m3 : s.current_tons / (s.density_t_m3 || 1.6)), 0), 0)} m³</strong>
+            </span>
+            <span>
+              Tonelaje Total: <strong className="text-slate-900 font-mono">{formatNumber(data.stockpiles.reduce((a, s) => a + s.current_tons, 0), 0)} t</strong>
+            </span>
+          </div>
+          <div className="text-slate-500 text-[11px]">
+            * Columnas en escala relativa al valor máximo actual
+          </div>
+        </div>
+
+        {/* Vertical Chart Plot Area */}
+        {(() => {
+          const allSp = data.stockpiles;
+          const maxRaw = Math.max(
+            ...allSp.map((s) => {
+              const d = s.density_t_m3 > 0 ? s.density_t_m3 : 1.6;
+              const m3 = Number.isFinite(s.current_m3) && s.current_m3 >= 0 ? s.current_m3 : s.current_tons / d;
+              return chartMetric === 'm3' ? m3 : s.current_tons;
+            }),
+            100,
+          );
+          const yMax = Math.ceil((maxRaw * 1.2) / 1000) * 1000;
+          const yTicks = [yMax, Math.round(yMax * 0.75), Math.round(yMax * 0.5), Math.round(yMax * 0.25), 0];
+
+          const STOCKPILE_PALETTE = [
+            {
+              from: 'from-amber-600',
+              to: 'to-amber-400',
+              border: 'border-amber-500',
+              text: 'text-amber-700',
+              badge: 'bg-amber-100 text-amber-800 border-amber-300',
+              dot: 'bg-amber-500',
+            },
+            {
+              from: 'from-emerald-600',
+              to: 'to-emerald-400',
+              border: 'border-emerald-500',
+              text: 'text-emerald-700',
+              badge: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+              dot: 'bg-emerald-500',
+            },
+            {
+              from: 'from-sky-600',
+              to: 'to-sky-400',
+              border: 'border-sky-500',
+              text: 'text-sky-700',
+              badge: 'bg-sky-100 text-sky-800 border-sky-300',
+              dot: 'bg-sky-500',
+            },
+            {
+              from: 'from-violet-600',
+              to: 'to-violet-400',
+              border: 'border-violet-500',
+              text: 'text-violet-700',
+              badge: 'bg-violet-100 text-violet-800 border-violet-300',
+              dot: 'bg-violet-500',
+            },
+            {
+              from: 'from-rose-600',
+              to: 'to-rose-400',
+              border: 'border-rose-500',
+              text: 'text-rose-700',
+              badge: 'bg-rose-100 text-rose-800 border-rose-300',
+              dot: 'bg-rose-500',
+            },
+            {
+              from: 'from-teal-600',
+              to: 'to-teal-400',
+              border: 'border-teal-500',
+              text: 'text-teal-700',
+              badge: 'bg-teal-100 text-teal-800 border-teal-300',
+              dot: 'bg-teal-500',
+            },
+            {
+              from: 'from-indigo-600',
+              to: 'to-indigo-400',
+              border: 'border-indigo-500',
+              text: 'text-indigo-700',
+              badge: 'bg-indigo-100 text-indigo-800 border-indigo-300',
+              dot: 'bg-indigo-500',
+            },
+            {
+              from: 'from-orange-600',
+              to: 'to-orange-400',
+              border: 'border-orange-500',
+              text: 'text-orange-700',
+              badge: 'bg-orange-100 text-orange-800 border-orange-300',
+              dot: 'bg-orange-500',
+            },
+            {
+              from: 'from-cyan-600',
+              to: 'to-cyan-400',
+              border: 'border-cyan-500',
+              text: 'text-cyan-700',
+              badge: 'bg-cyan-100 text-cyan-800 border-cyan-300',
+              dot: 'bg-cyan-500',
+            },
+            {
+              from: 'from-fuchsia-600',
+              to: 'to-fuchsia-400',
+              border: 'border-fuchsia-500',
+              text: 'text-fuchsia-700',
+              badge: 'bg-fuchsia-100 text-fuchsia-800 border-fuchsia-300',
+              dot: 'bg-fuchsia-500',
+            },
+            {
+              from: 'from-lime-600',
+              to: 'to-lime-400',
+              border: 'border-lime-500',
+              text: 'text-lime-700',
+              badge: 'bg-lime-100 text-lime-800 border-lime-300',
+              dot: 'bg-lime-500',
+            },
+            {
+              from: 'from-slate-700',
+              to: 'to-slate-500',
+              border: 'border-slate-600',
+              text: 'text-slate-700',
+              badge: 'bg-slate-100 text-slate-800 border-slate-300',
+              dot: 'bg-slate-600',
+            },
+          ];
+
+          return (
+            <div className="relative pt-4">
+              {/* Outer horizontal scroll container for responsive support */}
+              <div className="overflow-x-auto pb-4">
+                <div className="relative min-w-[700px] h-80 flex">
+                  {/* Left Y-Axis Markings */}
+                  <div className="w-16 shrink-0 h-64 flex flex-col justify-between items-end pr-3 font-mono text-[11px] text-slate-400 select-none">
+                    {yTicks.map((val, i) => (
+                      <span key={i} className="tabular-nums leading-none">
+                        {val >= 1000 ? `${formatNumber(val / 1000, 1)}k` : val} {chartMetric === 'm3' ? 'm³' : 't'}
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* Main Chart Graphic with Horizontal Gridlines */}
+                  <div className="relative flex-1 h-64 flex items-end">
+                    {/* Background Grid Lines */}
+                    <div className="absolute inset-0 flex flex-col justify-between pointer-events-none">
+                      <div className="border-b border-dashed border-slate-200 w-full" />
+                      <div className="border-b border-dashed border-slate-200 w-full" />
+                      <div className="border-b border-dashed border-slate-200 w-full" />
+                      <div className="border-b border-dashed border-slate-200 w-full" />
+                      <div className="border-b-2 border-slate-300 w-full" />
+                    </div>
+
+                    {/* Columns Row */}
+                    <div className="relative w-full h-full flex items-end justify-around px-2 z-10">
+                      {allSp.map((sp, idx) => {
+                        const density = sp.density_t_m3 > 0 ? sp.density_t_m3 : 1.6;
+                        const volumeM3 = Number.isFinite(sp.current_m3) && sp.current_m3 >= 0 ? sp.current_m3 : Math.round((sp.current_tons / density) * 100) / 100;
+                        const currentVal = chartMetric === 'm3' ? volumeM3 : sp.current_tons;
+                        const heightPct = Math.min(100, Math.max(5, (currentVal / yMax) * 100));
+                        const palette = STOCKPILE_PALETTE[idx % STOCKPILE_PALETTE.length];
+                        const isLow = sp.current_tons <= sp.min_alert_tons;
+
+                        return (
+                          <div
+                            key={sp.id}
+                            className="flex flex-col items-center justify-end h-full flex-1 max-w-[110px] min-w-[65px] px-1 group"
+                          >
+                            {/* Values on top of column */}
+                            <div className="flex flex-col items-center mb-1 text-center select-none transition-transform group-hover:-translate-y-0.5">
+                              {isLow && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-red-700 bg-red-100 border border-red-300 px-1 py-0.2 rounded-full mb-0.5 shadow-xs">
+                                  <AlertTriangle className="h-2.5 w-2.5" />
+                                  <span>Bajo</span>
+                                </span>
+                              )}
+                              <span className="font-mono text-xs font-bold text-slate-900 tabular-nums leading-tight">
+                                {chartMetric === 'm3' ? `${formatNumber(volumeM3, 0)} m³` : `${formatNumber(sp.current_tons, 0)} t`}
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-500 tabular-nums leading-none">
+                                {chartMetric === 'm3' ? `${formatNumber(sp.current_tons, 0)} t` : `${formatNumber(volumeM3, 0)} m³`}
+                              </span>
+                            </div>
+
+                            {/* The Vertical Column Bar */}
+                            <div
+                              style={{ height: `${heightPct}%` }}
+                              className={`w-10 sm:w-12 lg:w-14 rounded-t-lg bg-gradient-to-t ${palette.from} ${palette.to} border-t border-x ${palette.border} shadow-sm transition-all duration-300 relative group-hover:brightness-110 group-hover:shadow-md cursor-pointer ${
+                                isLow ? 'ring-2 ring-red-500/80 ring-offset-1' : ''
+                              }`}
+                              title={`${sp.code} (${sp.material_name})\nVolumen: ${formatNumber(volumeM3, 0)} m³\nPeso: ${formatNumber(sp.current_tons, 0)} t\nDensidad: ${formatNumber(density, 2)} t/m³\nUbicación: ${sp.zone_location}`}
+                            >
+                              {/* Shiny glass highlight reflection effect */}
+                              <div className="absolute top-0 inset-x-0 h-2 bg-white/30 rounded-t-lg pointer-events-none" />
+                            </div>
+
+                            {/* X-Axis Labels Below */}
+                            <div className="pt-2 flex flex-col items-center text-center w-full">
+                              <span className={`font-mono text-xs font-bold px-1.5 py-0.5 rounded border ${palette.badge} whitespace-nowrap shadow-xs`}>
+                                {sp.code}
+                              </span>
+                              <span
+                                className="text-[11px] font-medium text-slate-800 line-clamp-1 mt-1 max-w-[95px]"
+                                title={sp.material_name}
+                              >
+                                {sp.material_name}
+                              </span>
+                              <span className="text-[10px] text-slate-500 font-mono">
+                                {sp.granulometry}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Legend with All Stockpiles */}
+              <div className="pt-3 border-t border-slate-100">
+                <div className="text-xs font-semibold text-slate-700 mb-2">
+                  Leyenda de Acopios Registrados:
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                  {allSp.map((sp, idx) => {
+                    const palette = STOCKPILE_PALETTE[idx % STOCKPILE_PALETTE.length];
+                    const density = sp.density_t_m3 > 0 ? sp.density_t_m3 : 1.6;
+                    const volumeM3 = Number.isFinite(sp.current_m3) && sp.current_m3 >= 0 ? sp.current_m3 : Math.round((sp.current_tons / density) * 100) / 100;
+                    return (
+                      <div
+                        key={sp.id}
+                        className="flex items-center gap-2 p-2 bg-slate-50 border border-slate-200 rounded-md text-xs"
+                      >
+                        <span className={`h-3.5 w-3.5 shrink-0 rounded-xs ${palette.dot}`} />
+                        <div className="min-w-0">
+                          <div className="font-mono font-bold text-slate-900 truncate">
+                            {sp.code}
+                          </div>
+                          <div className="text-[11px] text-slate-600 truncate" title={sp.material_name}>
+                            {sp.material_name}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-500 tabular-nums">
+                            {formatNumber(volumeM3, 0)} m³ · {formatNumber(sp.current_tons, 0)} t
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+        </div>
+      </section>
+
+      {/* Stockpiles Section Header */}
+      <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 rounded-lg px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
+        <div>
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <Layers className="h-5 w-5 text-amber-400" aria-hidden="true" />
+            <span>Fichas Individuales de Acopios y Precios</span>
+          </h2>
+          <p className="text-xs text-slate-300 mt-0.5">
+            Volumen geométrico en m³, peso calculado según densidad aparente y margen económico
+          </p>
+        </div>
+        <div className="text-xs font-mono font-semibold text-amber-400 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-md self-start sm:self-auto">
+          {filteredStockpiles.length} acopios listados
         </div>
       </div>
 
@@ -328,26 +603,27 @@ export function InventoryView({
       )}
 
       {/* Movements Table */}
-      <section className="bg-white border border-slate-200 rounded-lg">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 border-b border-slate-200">
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 text-white">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Registro de Entradas, Salidas y Ajustes
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <ArrowDownLeft className="h-5 w-5 text-amber-400" aria-hidden="true" />
+              <span>Registro de Entradas, Salidas y Ajustes</span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-300 mt-0.5">
               Trazabilidad de pesajes en báscula y partes de planta
             </p>
           </div>
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md self-start sm:self-auto">
+          <div className="flex items-center gap-1 p-1 bg-slate-950/80 border border-slate-800 rounded-md self-start sm:self-auto">
             {(['todos', 'entrada', 'salida', 'ajuste'] as const).map((type) => (
               <button
                 key={type}
                 type="button"
                 onClick={() => setMovementFilter(type)}
-                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 text-xs font-bold rounded transition-colors whitespace-nowrap shrink-0 ${
                   movementFilter === type
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-amber-500 text-slate-950 shadow-xs'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 {type === 'todos'
@@ -365,23 +641,38 @@ export function InventoryView({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
-                <th className="py-2.5 px-4">Fecha</th>
-                <th className="py-2.5 px-4">Tipo</th>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                <th
+                  onClick={() => handleMvSort('movement_date')}
+                  className="py-2.5 px-4 cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                >
+                  Fecha {mvSortField === 'movement_date' && (mvSortDir === 'asc' ? '▲' : '▼')}
+                </th>
+                <th
+                  onClick={() => handleMvSort('movement_type')}
+                  className="py-2.5 px-4 cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                >
+                  Tipo {mvSortField === 'movement_type' && (mvSortDir === 'asc' ? '▲' : '▼')}
+                </th>
                 <th className="py-2.5 px-4">Acopio</th>
-                <th className="py-2.5 px-4">Documento</th>
+                <th
+                  onClick={() => handleMvSort('reference_doc')}
+                  className="py-2.5 px-4 cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                >
+                  Documento {mvSortField === 'reference_doc' && (mvSortDir === 'asc' ? '▲' : '▼')}
+                </th>
                 <th className="py-2.5 px-4">Origen / Destino</th>
                 <th className="py-2.5 px-4 text-right">Volumen / Tonelaje</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filteredMovements.map((mv) => {
+              {sortedMovements.map((mv) => {
                 const sp = data.stockpiles.find((s) => s.id === mv.stockpile_id);
                 const spDens = sp && sp.density_t_m3 > 0 ? sp.density_t_m3 : 1.6;
                 const mvM3 = mv.tons / spDens;
                 const sign = mv.movement_type === 'salida' ? '-' : '+';
                 return (
-                  <tr key={mv.id} className="hover:bg-slate-50 transition-colors">
+                  <tr key={mv.id} className="odd:bg-white even:bg-slate-50/70 hover:bg-amber-50/40 transition-colors">
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-600 tabular-nums">
                       {formatDateEs(mv.movement_date)}
                     </td>
@@ -430,200 +721,6 @@ export function InventoryView({
           </table>
         </div>
       </section>
-
-      {/* Modal: New Stockpile */}
-      {showNewStockpile && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 shadow-xl">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-              <h3 className="text-base font-semibold text-slate-900">Nuevo Acopio de Árido</h3>
-              <button
-                type="button"
-                onClick={() => setShowNewStockpile(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
-                aria-label="Cerrar"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateStockpile} className="mt-4 space-y-3.5">
-              {errorMsg && (
-                <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded">
-                  {errorMsg}
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Código Acopio
-                  </label>
-                  <input
-                    required
-                    value={spForm.code}
-                    onChange={(e) => setSpForm({ ...spForm, code: e.target.value })}
-                    placeholder="AC-TU01"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Granulometría
-                  </label>
-                  <input
-                    required
-                    value={spForm.granulometry}
-                    onChange={(e) => setSpForm({ ...spForm, granulometry: e.target.value })}
-                    placeholder="0/32 mm"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Nombre del Material
-                </label>
-                <input
-                  required
-                  value={spForm.material_name}
-                  onChange={(e) => setSpForm({ ...spForm, material_name: e.target.value })}
-                  placeholder="Todo-Uno Calizo Subbase"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Ubicación en Cantera
-                </label>
-                <input
-                  required
-                  value={spForm.zone_location}
-                  onChange={(e) => setSpForm({ ...spForm, zone_location: e.target.value })}
-                  placeholder="Explanada Sur · Sector B"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Volumen Inicial (m³)
-                  </label>
-                  <input
-                    required
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    value={spForm.current_m3}
-                    onChange={(e) => setSpForm({ ...spForm, current_m3: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-amber-300 bg-white rounded-md font-mono focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Densidad (t/m³)
-                  </label>
-                  <input
-                    required
-                    type="number"
-                    step="0.01"
-                    min="0.2"
-                    max="5"
-                    value={spForm.density_t_m3}
-                    onChange={(e) => setSpForm({ ...spForm, density_t_m3: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">
-                    Toneladas (calc.)
-                  </label>
-                  <input
-                    readOnly
-                    tabIndex={-1}
-                    value={`${formatNumber(computedSpTons, 2)} t`}
-                    aria-label="Toneladas calculadas automáticamente"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 bg-slate-50 text-slate-700 rounded-md font-mono tabular-nums"
-                  />
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-500 -mt-1.5">
-                El stock se introduce en m³; las toneladas se calculan automáticamente (m³ × densidad).
-              </p>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Capacidad Máx (t)
-                  </label>
-                  <input
-                    type="number"
-                    step="1"
-                    min="100"
-                    value={spForm.max_capacity_tons}
-                    onChange={(e) => setSpForm({ ...spForm, max_capacity_tons: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Mín. Alerta (t)
-                  </label>
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    value={spForm.min_alert_tons}
-                    onChange={(e) => setSpForm({ ...spForm, min_alert_tons: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Coste Medio (€/t)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={spForm.unit_cost_eur}
-                    onChange={(e) => setSpForm({ ...spForm, unit_cost_eur: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    PVP Venta (€/t)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={spForm.unit_price_eur}
-                    onChange={(e) => setSpForm({ ...spForm, unit_price_eur: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowNewStockpile(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-60"
-                >
-                  {submitting ? 'Guardando...' : 'Guardar Acopio'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Modal: New Movement */}
       {showNewMovement && (

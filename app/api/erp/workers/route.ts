@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
         Math.max(1, sanitizePositiveNumber(body.daily_contract_hours, 8)),
       ),
       active: body.active === false ? false : true,
+      status: ['activo', 'baja', 'baja_enfermedad', 'vacaciones'].includes(body.status) ? body.status : 'activo',
     });
 
     return NextResponse.json(created, { status: 201 });

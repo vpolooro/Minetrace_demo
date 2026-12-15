@@ -9,6 +9,7 @@ import {
   Factory,
   Layers,
   Truck,
+  Wrench,
 } from 'lucide-react';
 import type { ErpSnapshot, FleetUnit } from '@/lib/types';
 import {
@@ -142,20 +143,22 @@ export function OverviewView({
       {/* Main Split: Alerts & Active Fleet */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Operational Alerts */}
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg">
-          <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+        {/* Left: Operational Alerts */}
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 flex items-center justify-between px-5 py-3.5 text-white">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Avisos de Vencimientos y Stock Mínimo
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-amber-400" aria-hidden="true" />
+                <span>Avisos de Vencimientos y Stock Mínimo</span>
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-300 mt-0.5">
                 ITV, seguros, tarjetas y acopios que requieren atención antes de fecha límite
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('flota', 'mantenimiento')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:text-amber-800 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 px-3 py-1.5 rounded-md shadow-xs whitespace-nowrap shrink-0 transition-colors"
             >
               <span>Ver plazos</span>
               <ArrowRight className="h-3.5 w-3.5" />
@@ -200,7 +203,7 @@ export function OverviewView({
                     <button
                       type="button"
                       onClick={() => onSelectUnit(unit)}
-                      className="px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-100 whitespace-nowrap"
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-slate-800 hover:bg-slate-700 rounded-md shadow-xs whitespace-nowrap transition-colors"
                     >
                       Abrir ficha
                     </button>
@@ -227,7 +230,7 @@ export function OverviewView({
                 <button
                   type="button"
                   onClick={() => onNavigate('inventario')}
-                  className="px-2.5 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50 whitespace-nowrap shrink-0"
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md shadow-xs whitespace-nowrap shrink-0 transition-colors"
                 >
                   Gestionar acopio
                 </button>
@@ -238,20 +241,21 @@ export function OverviewView({
 
         {/* Right: Units in Workshop / Breakdown + MariaDB Export */}
         <div className="lg:col-span-5 space-y-6">
-          <div className="bg-white border border-slate-200 rounded-lg">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 flex items-center justify-between px-5 py-3.5 text-white">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Flota en Taller o Avería
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <Wrench className="h-5 w-5 text-amber-400" aria-hidden="true" />
+                  <span>Flota en Taller o Avería</span>
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-300 mt-0.5">
                   Unidades con intervención activa o incidencia reportada
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('flota', 'unidades')}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 px-3 py-1.5 rounded-md shadow-xs whitespace-nowrap shrink-0 transition-colors"
               >
                 <span>Toda la flota</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -294,52 +298,56 @@ export function OverviewView({
           </div>
 
           {/* MariaDB Host Deployment Card */}
-          <div className="bg-white border border-slate-200 rounded-lg p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                  <Database className="h-4 w-4 text-slate-600" aria-hidden="true" />
-                  <span>Despliegue en Servidor MariaDB</span>
-                </h2>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  {data.storageEngine === 'mariadb'
-                    ? 'Conectado a su instancia MariaDB mediante variables de entorno del servidor.'
-                    : 'Modo vista previa activo. Para conectar a su servidor MariaDB alojado, importe el esquema SQL y defina MARIADB_HOST, MARIADB_PORT, MARIADB_USER, MARIADB_PASSWORD y MARIADB_DATABASE en su host.'}
-                </p>
-              </div>
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 text-white">
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <Database className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                <span>Despliegue en Servidor MariaDB</span>
+              </h2>
+              <p className="text-xs text-slate-300 mt-0.5">
+                Conexión SQL para persistencia de datos en cantera y hosting local
+              </p>
             </div>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <a
-                href="/api/erp/schema"
-                download="schema_mariadb.sql"
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Descargar schema_mariadb.sql</span>
-              </a>
-              <span className="text-xs text-slate-500 font-mono">
-                11 tablas InnoDB · utf8mb4
-              </span>
+            <div className="p-5">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {data.storageEngine === 'mariadb'
+                  ? 'Conectado a su instancia MariaDB mediante variables de entorno del servidor.'
+                  : 'Modo vista previa activo. Para conectar a su servidor MariaDB alojado, importe el esquema SQL y defina MARIADB_HOST, MARIADB_PORT, MARIADB_USER, MARIADB_PASSWORD y MARIADB_DATABASE en su host.'}
+              </p>
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <a
+                  href="/api/erp/schema"
+                  download="schema_mariadb.sql"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 shadow-xs transition-colors whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Descargar schema_mariadb.sql</span>
+                </a>
+                <span className="text-xs text-slate-500 font-mono">
+                  11 tablas InnoDB · utf8mb4
+                </span>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
       {/* Recent Stockpiles Snapshot */}
-      <section className="bg-white border border-slate-200 rounded-lg">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 flex items-center justify-between px-5 py-3.5 text-white">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Resumen de Acopios y Márgenes
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Layers className="h-5 w-5 text-amber-400" aria-hidden="true" />
+              <span>Resumen de Acopios y Márgenes</span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-300 mt-0.5">
               Estado volumétrico y económico por granulometría
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('inventario')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:text-amber-800 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 px-3 py-1.5 rounded-md shadow-xs whitespace-nowrap shrink-0 transition-colors"
           >
             <span>Ir a inventario</span>
             <ArrowRight className="h-3.5 w-3.5" />
@@ -363,7 +371,7 @@ export function OverviewView({
               {data.stockpiles.map((sp) => {
                 const isLow = sp.current_tons <= sp.min_alert_tons;
                 return (
-                  <tr key={sp.id} className="hover:bg-slate-50 transition-colors">
+                  <tr key={sp.id} className="odd:bg-white even:bg-amber-50/60 hover:bg-amber-100/40 transition-colors">
                     <td className="py-2.5 px-4 font-mono text-xs font-medium text-slate-700">
                       {sp.code}
                     </td>

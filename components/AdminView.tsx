@@ -285,6 +285,7 @@ export function AdminView({
     daily_contract_hours: '8',
     photo_url: '',
     active: true,
+    status: 'activo' as 'activo' | 'baja' | 'baja_enfermedad' | 'vacaciones',
     new_pin: '',
   });
   const [pinWorkerTarget, setPinWorkerTarget] = useState<Worker | null>(null);
@@ -525,6 +526,7 @@ export function AdminView({
       scheduled_shift?: string;
       daily_contract_hours?: number;
       active?: boolean;
+      status?: 'activo' | 'baja' | 'baja_enfermedad' | 'vacaciones';
       photo_url?: string;
       new_pin?: string;
       clear_pin?: boolean;
@@ -545,6 +547,28 @@ export function AdminView({
       await onRefresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error inesperado');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDeleteWorker(worker: Worker) {
+    if (!confirm(`¿Está seguro de eliminar permanentemente al trabajador "${worker.full_name}"?`)) return;
+    setSubmitting(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const res = await erpFetch('/api/admin/workers', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: worker.id }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Error al eliminar trabajador');
+      setStatusMsg(`Trabajador "${worker.full_name}" eliminado.`);
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Error al eliminar');
     } finally {
       setSubmitting(false);
     }
@@ -685,13 +709,13 @@ export function AdminView({
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <div className="bg-white border border-slate-200 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
         <div>
-          <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-            <Shield className="h-4 w-4 text-amber-600" aria-hidden="true" />
+          <h2 className="text-base font-semibold text-white flex items-center gap-2">
+            <Shield className="h-5 w-5 text-amber-400" aria-hidden="true" />
             <span>Administración General por Secciones</span>
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-300 mt-0.5">
             Configuración independiente por cada módulo del menú lateral, conexión SQL/SMTP, logotipo y control de usuarios y trabajadores
           </p>
         </div>
@@ -797,12 +821,12 @@ export function AdminView({
             <form onSubmit={handleSaveSettings} className="space-y-5">
               {/* Branding, Logo & Corporate Data */}
               <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-5">
-                <div className="border-b border-slate-100 pb-3">
-                  <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <Building2 className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 text-white">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Building2 className="h-4 w-4 text-amber-400" aria-hidden="true" />
                     <span>Identidad de Empresa, Logotipo y Datos Corporativos</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-300 mt-0.5">
                     El nombre y logotipo de la empresa se muestran en la cabecera de todas las páginas del ERP y del portal móvil de trabajadores
                   </p>
                 </div>
@@ -986,12 +1010,12 @@ export function AdminView({
 
               {/* Centers, Zones & Predefined Shifts */}
               <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-                <div className="border-b border-slate-100 pb-3">
-                  <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <ImageIcon className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 text-white">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <ImageIcon className="h-4 w-4 text-amber-400" aria-hidden="true" />
                     <span>Centros, Zonas y Turnos de Trabajo Predefinidos</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-300 mt-0.5">
                     Catálogos operativos compartidos entre el panel ERP, partes de producción y el portal móvil de fichaje
                   </p>
                 </div>
@@ -1038,12 +1062,12 @@ export function AdminView({
 
               {/* Worker Roles / Positions Control */}
               <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-                <div className="border-b border-slate-100 pb-3">
-                  <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <Briefcase className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 text-white">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Briefcase className="h-4 w-4 text-amber-400" aria-hidden="true" />
                     <span>Control de Roles y Puestos de Trabajadores ({configuredRoles.length})</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-300 mt-0.5">
                     Edite los puestos existentes o añada nuevos roles operativos. Los trabajadores podrán cambiar de puesto durante la misma jornada desde su portal móvil.
                   </p>
                 </div>
@@ -1188,21 +1212,21 @@ export function AdminView({
 
               {/* SQL MariaDB Connection Config */}
               <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-white">
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                      <Database className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Database className="h-4 w-4 text-amber-400" aria-hidden="true" />
                       <span>Conexión Base de Datos SQL (MariaDB)</span>
                     </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Parámetros de conexión del servidor MariaDB alojado. La contraseña se mantiene únicamente en las variables de entorno del servidor (<code className="font-mono">MARIADB_PASSWORD</code>).
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Parámetros de conexión del servidor MariaDB alojado. La contraseña se mantiene únicamente en las variables de entorno del servidor (<code className="font-mono text-amber-300">MARIADB_PASSWORD</code>).
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={handleTestSqlConnection}
                     disabled={testingSql}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 rounded-md whitespace-nowrap shrink-0 disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 rounded-md whitespace-nowrap shrink-0 disabled:opacity-60 shadow-xs"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${testingSql ? 'animate-spin' : ''}`}
@@ -1357,17 +1381,17 @@ export function AdminView({
 
               {/* SMTP Email Server Config */}
               <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-white">
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                      <Mail className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Mail className="h-4 w-4 text-amber-400" aria-hidden="true" />
                       <span>Servidor SMTP (Correo de la Aplicación y Alertas)</span>
                     </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Configuración del correo saliente para avisos de ITV, seguros, stock mínimo y notificaciones. La clave SMTP se lee de <code className="font-mono">SMTP_PASSWORD</code> en el servidor.
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Configuración del correo saliente para avisos de ITV, seguros, stock mínimo y notificaciones. La clave SMTP se lee de <code className="font-mono text-amber-300">SMTP_PASSWORD</code> en el servidor.
                     </p>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer shrink-0">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-white cursor-pointer shrink-0">
                     <input
                       type="checkbox"
                       checked={settings.app_config.smtp.enabled}
@@ -1380,7 +1404,7 @@ export function AdminView({
                           },
                         })
                       }
-                      className="accent-amber-600"
+                      className="accent-amber-500"
                     />
                     <span>Habilitar correo SMTP</span>
                   </label>
@@ -2057,13 +2081,14 @@ export function AdminView({
           {/* 6. USUARIOS DE APLICACIÓN (SEPARADO DE TRABAJADORES)            */}
           {/* =============================================================== */}
           {activeSection === 'usuarios' && (
-            <section className="bg-white border border-slate-200 rounded-lg">
-              <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-900">
-                    Usuarios de Acceso al ERP (Control de Aplicación)
+                  <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                    <Shield className="h-5 w-5 text-amber-400" aria-hidden="true" />
+                    <span>Usuarios de Acceso al ERP (Control de Aplicación)</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-300 mt-0.5">
                     Altas, bajas y asignación de roles para dirección, encargados y perfiles de consulta
                   </p>
                 </div>
@@ -2073,7 +2098,7 @@ export function AdminView({
                     setErrorMsg('');
                     setShowNewUserModal(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-400 text-slate-950 rounded-md hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0 shadow-xs"
                 >
                   <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Alta Usuario ERP</span>
@@ -2101,7 +2126,7 @@ export function AdminView({
                       </tr>
                     ) : (
                       data.appUsers.map((u) => (
-                        <tr key={u.id} className="hover:bg-slate-50 transition-colors">
+                        <tr key={u.id} className="odd:bg-white even:bg-slate-50/70 hover:bg-amber-50/40 transition-colors">
                           <td className="py-2.5 px-4 font-mono text-xs font-semibold text-slate-800">
                             {u.username}
                           </td>
@@ -2191,13 +2216,14 @@ export function AdminView({
           {/* 7. TRABAJADORES (ALTAS/BAJAS, FOTO CARNET 3:4 Y PIN)            */}
           {/* =============================================================== */}
           {activeSection === 'trabajadores' && (
-            <section className="bg-white border border-slate-200 rounded-lg">
-              <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-900">
-                    Trabajadores: Altas, Bajas, Foto Carnet y Acceso Móvil
+                  <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                    <UserCheck className="h-5 w-5 text-amber-400" aria-hidden="true" />
+                    <span>Trabajadores: Altas, Bajas, Foto Carnet y Acceso Móvil</span>
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-300 mt-0.5">
                     Gestione altas/bajas, suba la foto tipo carnet (3:4) visible en el portal del trabajador y asigne su PIN personal
                   </p>
                 </div>
@@ -2207,7 +2233,7 @@ export function AdminView({
                     setErrorMsg('');
                     setShowNewWorkerModal(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-400 text-slate-950 rounded-md hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0 shadow-xs"
                 >
                   <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Alta Trabajador</span>
@@ -2229,7 +2255,7 @@ export function AdminView({
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
                     {data.workers.map((w) => (
-                      <tr key={w.id} className="hover:bg-slate-50 transition-colors">
+                      <tr key={w.id} className="odd:bg-white even:bg-slate-50/70 hover:bg-amber-50/40 transition-colors">
                         <td className="py-2.5 px-4">
                           <button
                             type="button"
@@ -2302,13 +2328,23 @@ export function AdminView({
                           )}
                         </td>
                         <td className="py-2.5 px-4">
-                          <span
-                            className={`text-xs font-medium ${
-                              w.active ? 'text-emerald-700' : 'text-red-700'
-                            }`}
+                          <select
+                            value={w.status || (w.active ? 'activo' : 'baja')}
+                            disabled={submitting}
+                            onChange={(e) =>
+                              handleUpdateWorker(w, {
+                                status: e.target.value as any,
+                                active: e.target.value === 'activo',
+                              })
+                            }
+                            className="px-2 py-1 text-xs border border-slate-200 rounded bg-white font-medium"
+                            aria-label={`Estado de ${w.full_name}`}
                           >
-                            {w.active ? 'Alta' : 'Baja'}
-                          </span>
+                            <option value="activo">Activo</option>
+                            <option value="baja">Baja</option>
+                            <option value="baja_enfermedad">Baja por Enfermedad</option>
+                            <option value="vacaciones">Vacaciones</option>
+                          </select>
                         </td>
                         <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
                           <button
@@ -2324,6 +2360,7 @@ export function AdminView({
                                 daily_contract_hours: String(w.daily_contract_hours),
                                 photo_url: w.photo_url || '',
                                 active: w.active,
+                                status: w.status || (w.active ? 'activo' : 'baja'),
                                 new_pin: '',
                               });
                             }}
@@ -2357,14 +2394,12 @@ export function AdminView({
                           <button
                             type="button"
                             disabled={submitting}
-                            onClick={() => handleUpdateWorker(w, { active: !w.active })}
-                            className={`px-2.5 py-1 text-xs font-medium border rounded ${
-                              w.active
-                                ? 'border-red-200 text-red-700 hover:bg-red-50'
-                                : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
-                            }`}
+                            onClick={() => handleDeleteWorker(w)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-red-200 text-red-700 rounded hover:bg-red-50"
+                            title="Eliminar trabajador permanentemente"
                           >
-                            {w.active ? 'Baja' : 'Reactivar'}
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            <span>Eliminar</span>
                           </button>
                         </td>
                       </tr>
@@ -3033,7 +3068,8 @@ export function AdminView({
                   scheduled_shift: editWorkerForm.scheduled_shift,
                   daily_contract_hours: Number(editWorkerForm.daily_contract_hours),
                   photo_url: editWorkerForm.photo_url,
-                  active: editWorkerForm.active,
+                  status: editWorkerForm.status,
+                  active: editWorkerForm.status === 'activo',
                   new_pin:
                     editWorkerForm.new_pin.trim().length >= 4
                       ? editWorkerForm.new_pin.trim()
@@ -3230,17 +3266,27 @@ export function AdminView({
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
                   />
                 </div>
-                <label className="flex items-center gap-2 px-3 py-2 border border-slate-200 rounded-md cursor-pointer bg-slate-50">
-                  <input
-                    type="checkbox"
-                    checked={editWorkerForm.active}
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Estado Laboral
+                  </label>
+                  <select
+                    value={editWorkerForm.status}
                     onChange={(e) =>
-                      setEditWorkerForm({ ...editWorkerForm, active: e.target.checked })
+                      setEditWorkerForm({
+                        ...editWorkerForm,
+                        status: e.target.value as any,
+                        active: e.target.value === 'activo',
+                      })
                     }
-                    className="accent-amber-600"
-                  />
-                  <span className="text-xs font-medium text-slate-800">En Alta (Activo)</span>
-                </label>
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white font-medium"
+                  >
+                    <option value="activo">Activo</option>
+                    <option value="baja">Baja</option>
+                    <option value="baja_enfermedad">Baja por Enfermedad</option>
+                    <option value="vacaciones">Vacaciones</option>
+                  </select>
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">

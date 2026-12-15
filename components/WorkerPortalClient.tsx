@@ -146,6 +146,7 @@ export function WorkerPortalClient({
   // Authenticated Portal Form State
   const [mode, setMode] = useState<'completado' | 'en_jornada'>('completado');
   const [rolePerformed, setRolePerformed] = useState<WorkerRole>('maquinista');
+  const [labor, setLabor] = useState<string>('Extracción y Arranque en Frente');
   const [workCenter, setWorkCenter] = useState<string>('');
   const [workZone, setWorkZone] = useState<string>('');
   const [fleetFilter, setFleetFilter] = useState<FleetQuickFilter>('todos');
@@ -170,6 +171,7 @@ export function WorkerPortalClient({
   const [closeNotes, setCloseNotes] = useState<string>('');
   const [showSwitchRolePanel, setShowSwitchRolePanel] = useState(false);
   const [switchRole, setSwitchRole] = useState<WorkerRole>('');
+  const [switchLabor, setSwitchLabor] = useState<string>('Carga de Camiones y Bañeras');
   const [switchTime, setSwitchTime] = useState<string>('11:00');
   const [switchBreak, setSwitchBreak] = useState<string>('0');
   const [switchZone, setSwitchZone] = useState<string>('');
@@ -952,6 +954,7 @@ export function WorkerPortalClient({
         body: JSON.stringify({
           work_date: workDate,
           role_performed: rolePerformed,
+          labor: labor,
           work_center: workCenter,
           work_zone: workZone || workCenter,
           used_unit_ids: selectedUnitIds,
@@ -1093,6 +1096,7 @@ export function WorkerPortalClient({
         body: JSON.stringify({
           work_date: activeShift.work_date,
           role_performed: targetRole,
+          labor: switchLabor,
           work_center: activeShift.work_center,
           work_zone: nextZone,
           used_unit_ids: [],
@@ -1538,18 +1542,18 @@ export function WorkerPortalClient({
 
           {/* Today's Multi-Segment / Multi-Role Summary Card */}
           {todayLogs.length > 0 && (
-            <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden space-y-3">
+              <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-white">
                 <div>
-                  <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                  <h2 className="text-sm sm:text-base font-bold text-white">
                     Jornada de Hoy ({formatDateEs(todayIso)})
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                  <p className="text-xs text-slate-300 mt-0.5 tabular-nums">
                     {todayLogs.length}{' '}
                     {todayLogs.length === 1 ? 'tramo registrado' : 'tramos registrados'} ·{' '}
                     {todayUniqueRoles.length}{' '}
                     {todayUniqueRoles.length === 1 ? 'puesto' : 'puestos distintos'} · Total hoy:{' '}
-                    <span className="font-mono font-semibold text-slate-900">
+                    <span className="font-mono font-semibold text-amber-400">
                       {formatNumber(todayTotalHours, 2)} h
                     </span>
                   </p>
@@ -1558,14 +1562,14 @@ export function WorkerPortalClient({
                 <button
                   type="button"
                   onClick={prepareAdditionalTodaySegment}
-                  className="min-h-[44px] px-3.5 inline-flex items-center justify-center gap-1.5 text-xs font-semibold border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[44px] px-3.5 inline-flex items-center justify-center gap-1.5 text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 rounded-xl transition-colors whitespace-nowrap shrink-0 shadow-xs"
                 >
-                  <Plus className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                  <Plus className="h-4 w-4 text-slate-950" aria-hidden="true" />
                   <span>Añadir otro puesto hoy</span>
                 </button>
               </div>
 
-              <div className="divide-y divide-slate-100 border-t border-slate-100">
+              <div className="divide-y divide-slate-100 px-4 sm:px-5 pb-3">
                 {todayLogs.map((seg, idx) => (
                   <div
                     key={seg.id}
@@ -1607,27 +1611,27 @@ export function WorkerPortalClient({
           {/* Main Shift Entry Form */}
           <section
             id="worker-shift-form"
-            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-6"
+            className="bg-white border border-slate-200 rounded-2xl overflow-hidden space-y-6"
           >
             {/* Header & Mode Switch */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
               <div>
-                <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                <h2 className="text-base sm:text-lg font-bold text-white">
                   Registrar Jornada o Tramo
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
                   Indica tu puesto, zona trabajada y horario. Puedes registrar varios puestos en el mismo día.
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 sm:inline-flex gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+              <div className="grid grid-cols-2 sm:inline-flex gap-1 p-1 bg-slate-800/80 border border-slate-700 rounded-xl w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setMode('completado')}
                   className={`min-h-[44px] sm:min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
                     mode === 'completado'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Parte Completo
@@ -1640,8 +1644,8 @@ export function WorkerPortalClient({
                   }}
                   className={`min-h-[44px] sm:min-h-[38px] px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
                     mode === 'en_jornada'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   Fichar Entrada
@@ -1649,7 +1653,7 @@ export function WorkerPortalClient({
               </div>
             </div>
 
-            <form onSubmit={handleSubmitShift} className="space-y-6">
+            <form onSubmit={handleSubmitShift} className="px-4 sm:px-6 pb-6 space-y-6">
               {/* Step 1: Role & Work Zone */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 <div className="lg:col-span-5 space-y-3">
@@ -2076,16 +2080,16 @@ export function WorkerPortalClient({
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
               <div>
-                <h2 className="text-base font-bold text-slate-900">Mi Historial de Jornadas</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <h2 className="text-base font-bold text-white">Mi Historial de Jornadas</h2>
+                <p className="text-xs text-slate-300 mt-0.5">
                   Registro exclusivo de {worker.full_name} · {formatNumber(totalWorkerHours, 2)} h
                   en {logs.length} partes
                 </p>
               </div>
 
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start">
+              <div className="flex items-center gap-1 p-1 bg-slate-800/80 border border-slate-700 rounded-xl self-start">
                 {(
                   [
                     { id: 'todos', label: 'Todos' },
@@ -2099,8 +2103,8 @@ export function WorkerPortalClient({
                     onClick={() => setHistoryFilter(item.id)}
                     className={`min-h-[36px] px-3 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
                       historyFilter === item.id
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600'
+                        ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
+                        : 'text-slate-300 hover:text-white'
                     }`}
                   >
                     {item.label}
@@ -2203,7 +2207,7 @@ export function WorkerPortalClient({
                     filteredLogs.map((log) => {
                       const segInfo = logDaySegmentMap.get(log.id);
                       return (
-                        <tr key={log.id} className="hover:bg-slate-50 transition-colors">
+                        <tr key={log.id} className="odd:bg-white even:bg-amber-50/60 hover:bg-amber-100/40 transition-colors">
                           <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                             <div>{formatDateEs(log.work_date)}</div>
                             {segInfo && segInfo.count > 1 && (

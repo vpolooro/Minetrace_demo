@@ -156,6 +156,7 @@ CREATE TABLE IF NOT EXISTS workers (
   pin_hash VARCHAR(255) NULL,
   photo_url LONGTEXT NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
+  status VARCHAR(32) NOT NULL DEFAULT 'activo',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_workers_center (work_center),
   INDEX idx_workers_role (role_type)
@@ -168,6 +169,7 @@ CREATE TABLE IF NOT EXISTS attendance_logs (
   work_date DATE NOT NULL,
   work_center VARCHAR(100) NOT NULL,
   role_performed VARCHAR(60) NOT NULL DEFAULT 'planta',
+  labor VARCHAR(100) NOT NULL DEFAULT '',
   work_zone VARCHAR(120) NOT NULL DEFAULT '',
   used_equipment VARCHAR(255) NOT NULL DEFAULT '',
   used_unit_ids VARCHAR(120) NOT NULL DEFAULT '',

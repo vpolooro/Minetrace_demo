@@ -134,10 +134,10 @@ export function FleetUnitDrawer({
     <div className="fixed inset-0 z-50 bg-slate-900/50 flex justify-end">
       <div className="bg-white w-full max-w-3xl h-full overflow-y-auto border-l border-slate-200 shadow-2xl flex flex-col">
         {/* Header */}
-        <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-4 flex items-start justify-between gap-4">
+        <div className="sticky top-0 z-10 bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-6 py-4 flex items-start justify-between gap-4 text-white">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono">
-              <span className="font-semibold text-slate-900">{unit.internal_code}</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 font-mono">
+              <span className="font-semibold text-amber-400">{unit.internal_code}</span>
               <span aria-hidden="true">·</span>
               <span>{CATEGORY_LABELS[unit.category]}</span>
               <span aria-hidden="true">·</span>
@@ -145,14 +145,14 @@ export function FleetUnitDrawer({
               <span aria-hidden="true">·</span>
               <span>Bastidor {unit.vin_chassis}</span>
             </div>
-            <h2 className="mt-1 text-lg font-semibold text-slate-900 truncate">
+            <h2 className="mt-1 text-lg font-semibold text-white truncate">
               {unit.brand_model}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-500 hover:text-slate-900 border border-slate-200 rounded-md"
+            className="p-1.5 text-slate-300 hover:text-white bg-slate-800 border border-slate-700 rounded-md"
             aria-label="Cerrar ficha"
           >
             <X className="h-4 w-4" />
@@ -334,7 +334,7 @@ export function FleetUnitDrawer({
                     placeholder="/images/fleet/dump_truck.jpg o https://..."
                     className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-md font-mono text-xs"
                   />
-                  <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium border border-slate-300 rounded-md bg-white hover:bg-slate-50 cursor-pointer whitespace-nowrap">
+                  <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-md hover:bg-slate-800 cursor-pointer whitespace-nowrap shadow-xs">
                     <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Subir imagen</span>
                     <input
@@ -365,7 +365,7 @@ export function FleetUnitDrawer({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 disabled:opacity-60 shadow-xs"
                 >
                   <Save className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{saving ? 'Guardando...' : 'Guardar Ficha Diaria'}</span>
@@ -444,7 +444,7 @@ export function FleetUnitDrawer({
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
                       {unitFuel.map((log) => (
-                        <tr key={log.id} className="hover:bg-slate-50">
+                        <tr key={log.id} className="odd:bg-white even:bg-amber-50/60 hover:bg-amber-100/40 transition-colors">
                           <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
                             {formatDateEs(log.log_date)}
                           </td>

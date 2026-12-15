@@ -139,6 +139,8 @@ export interface WorkerRoleConfig {
   active: boolean;
 }
 
+export type WorkerStatus = 'activo' | 'baja' | 'baja_enfermedad' | 'vacaciones';
+
 export interface Worker {
   id: number;
   employee_code: string;
@@ -149,6 +151,7 @@ export interface Worker {
   daily_contract_hours: number;
   photo_url?: string;
   active: boolean;
+  status: WorkerStatus;
   has_pin?: boolean;
 }
 
@@ -158,6 +161,7 @@ export interface AttendanceLog {
   work_date: string;
   work_center: string;
   role_performed: WorkerRole;
+  labor?: string;
   work_zone: string;
   used_equipment: string;
   used_unit_ids: number[];
@@ -197,6 +201,7 @@ export interface ErpSettings {
     work_centers: string[];
     work_zones: string[];
     worker_roles: WorkerRoleConfig[];
+    worker_labores: string[];
   };
   app_config: {
     app_name: string;

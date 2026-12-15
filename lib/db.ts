@@ -136,11 +136,18 @@ function mergeSettings(raw: Partial<ErpSettings> | undefined): ErpSettings {
       ? rawRoles
       : DEFAULT_ERP_SETTINGS.general.worker_roles;
 
+  const rawLabores = raw?.general?.worker_labores;
+  const workerLabores =
+    Array.isArray(rawLabores) && rawLabores.length > 0
+      ? rawLabores
+      : DEFAULT_ERP_SETTINGS.general.worker_labores;
+
   return {
     general: {
       ...DEFAULT_ERP_SETTINGS.general,
       ...(raw?.general ?? {}),
       worker_roles: workerRoles,
+      worker_labores: workerLabores,
     },
     app_config: {
       ...DEFAULT_ERP_SETTINGS.app_config,
@@ -195,6 +202,15 @@ async function readLocalStore(): Promise<LocalStoreInternal> {
     if (!Array.isArray(parsed.workers)) {
       parsed.workers = seed.workers;
       changed = true;
+    } else {
+      parsed.workers = parsed.workers.map((w) => {
+        const status = w.status ?? (w.active ? 'activo' : 'baja');
+        return {
+          ...w,
+          status,
+          active: status === 'activo',
+        };
+      });
     }
     if (!Array.isArray(parsed.appUsers)) {
       parsed.appUsers = [];
@@ -232,6 +248,7 @@ async function readLocalStore(): Promise<LocalStoreInternal> {
           ...l,
           role_performed:
             l.role_performed ?? seedMatch?.role_performed ?? wMatch?.role_type ?? 'planta',
+          labor: l.labor ?? seedMatch?.labor ?? '',
           work_zone: l.work_zone ?? seedMatch?.work_zone ?? l.work_center,
           used_equipment: l.used_equipment ?? seedMatch?.used_equipment ?? '',
           used_unit_ids: Array.isArray(l.used_unit_ids)
@@ -602,6 +619,7 @@ export async function claimWorkerInitialPin(
     daily_contract_hours: toNum(r.daily_contract_hours, 8),
     photo_url: r.photo_url ? String(r.photo_url) : '',
     active: Boolean(r.active),
+    status: (r.status || (Boolean(r.active) ? 'activo' : 'baja')) as Worker['status'],
     has_pin: true,
   };
 }
@@ -644,6 +662,7 @@ export async function authenticateWorker(
     daily_contract_hours: toNum(r.daily_contract_hours, 8),
     photo_url: r.photo_url ? String(r.photo_url) : '',
     active: Boolean(r.active),
+    status: (r.status || (Boolean(r.active) ? 'activo' : 'baja')) as Worker['status'],
     has_pin: true,
   };
 }
@@ -710,6 +729,7 @@ export async function getWorkerPortalData(workerId: number): Promise<WorkerPorta
       daily_contract_hours: toNum(wr.daily_contract_hours, 8),
       photo_url: wr.photo_url ? String(wr.photo_url) : '',
       active: Boolean(wr.active),
+      status: (wr.status || (Boolean(wr.active) ? 'activo' : 'baja')) as Worker['status'],
       has_pin: Boolean(wr.pin_hash),
     },
     fleetUnits: fleetRows.map((r) => ({
@@ -727,6 +747,7 @@ export async function getWorkerPortalData(workerId: number): Promise<WorkerPorta
       work_date: String(r.work_date),
       work_center: String(r.work_center),
       role_performed: (r.role_performed || 'planta') as AttendanceLog['role_performed'],
+      labor: String(r.labor || ''),
       work_zone: String(r.work_zone || ''),
       used_equipment: String(r.used_equipment || ''),
       used_unit_ids: String(r.used_unit_ids || '')
@@ -948,6 +969,7 @@ export async function getErpSnapshot(includeUsers = false): Promise<ErpSnapshot>
         daily_contract_hours: toNum(r.daily_contract_hours, 8),
         photo_url: r.photo_url ? String(r.photo_url) : '',
         active: Boolean(r.active),
+        status: (r.status || (Boolean(r.active) ? 'activo' : 'baja')) as Worker['status'],
         has_pin: Boolean(r.pin_hash && String(r.pin_hash).length > 0),
       })),
       attendanceLogs: attendanceRows.map((r) => ({
@@ -956,6 +978,7 @@ export async function getErpSnapshot(includeUsers = false): Promise<ErpSnapshot>
         work_date: String(r.work_date),
         work_center: String(r.work_center),
         role_performed: (r.role_performed || 'planta') as AttendanceLog['role_performed'],
+        labor: String(r.labor || ''),
         work_zone: String(r.work_zone || ''),
         used_equipment: String(r.used_equipment || ''),
         used_unit_ids: String(r.used_unit_ids || '')
@@ -1839,8 +1862,11 @@ export async function createWorker(
     const id = nextId(store.workers);
     const { pin: _pinIgnored, ...workerFields } = input;
     void _pinIgnored;
+    const statusVal = workerFields.status || (workerFields.active !== false ? 'activo' : 'baja');
     const record: Worker = {
       ...workerFields,
+      status: statusVal,
+      active: workerFields.active !== false && statusVal === 'activo',
       id,
       has_pin: Boolean(pinHash),
     };
@@ -1853,9 +1879,10 @@ export async function createWorker(
   }
 
   const pool = getPool();
+  const statusVal = input.status || (input.active !== false ? 'activo' : 'baja');
   const [res] = await pool.execute<ResultSetHeader>(
-    `INSERT INTO workers (employee_code, full_name, role_type, work_center, scheduled_shift, daily_contract_hours, pin_hash, photo_url, active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO workers (employee_code, full_name, role_type, work_center, scheduled_shift, daily_contract_hours, pin_hash, photo_url, active, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.employee_code,
       input.full_name,
@@ -1865,7 +1892,8 @@ export async function createWorker(
       input.daily_contract_hours,
       pinHash,
       input.photo_url || '',
-      input.active ? 1 : 0,
+      input.active !== false && statusVal === 'activo' ? 1 : 0,
+      statusVal,
     ],
   );
   const { pin: _pinIgnored, ...workerFields } = input;
@@ -1873,6 +1901,8 @@ export async function createWorker(
   return {
     ...workerFields,
     photo_url: input.photo_url || '',
+    status: statusVal,
+    active: input.active !== false && statusVal === 'activo',
     id: res.insertId,
     has_pin: Boolean(pinHash),
   };
@@ -1908,6 +1938,14 @@ export async function updateWorker(
     }
     if (patch.photo_url !== undefined) worker.photo_url = patch.photo_url;
     if (patch.active !== undefined) worker.active = patch.active;
+    if (patch.status !== undefined) {
+      worker.status = patch.status;
+      worker.active = patch.status === 'activo';
+    } else if (patch.active !== undefined) {
+      worker.status = patch.active ? 'activo' : 'baja';
+    } else if (!worker.status) {
+      worker.status = worker.active ? 'activo' : 'baja';
+    }
 
     const hashes = { ...(store._workerPinHashes ?? {}) };
     if (patch.clear_pin) {
@@ -1934,6 +1972,13 @@ export async function updateWorker(
       throw new Error('Ya existe otro trabajador con ese código de empleado.');
     }
   }
+  const statusVal =
+    patch.status !== undefined
+      ? patch.status
+      : patch.active !== undefined
+        ? (patch.active ? 'activo' : 'baja')
+        : String(cur.status || (Boolean(cur.active) ? 'activo' : 'baja'));
+
   const merged = {
     employee_code: nextCode,
     full_name: patch.full_name ?? String(cur.full_name),
@@ -1948,7 +1993,8 @@ export async function updateWorker(
         : cur.photo_url
           ? String(cur.photo_url)
           : '',
-    active: patch.active ?? Boolean(cur.active),
+    status: statusVal as Worker['status'],
+    active: statusVal === 'activo',
   };
 
   let nextPinHash = cur.pin_hash ? String(cur.pin_hash) : null;
@@ -1960,7 +2006,7 @@ export async function updateWorker(
 
   await pool.execute(
     `UPDATE workers
-     SET employee_code = ?, full_name = ?, role_type = ?, work_center = ?, scheduled_shift = ?, daily_contract_hours = ?, photo_url = ?, active = ?, pin_hash = ?
+     SET employee_code = ?, full_name = ?, role_type = ?, work_center = ?, scheduled_shift = ?, daily_contract_hours = ?, photo_url = ?, active = ?, status = ?, pin_hash = ?
      WHERE id = ?`,
     [
       merged.employee_code,
@@ -1971,6 +2017,7 @@ export async function updateWorker(
       merged.daily_contract_hours,
       merged.photo_url,
       merged.active ? 1 : 0,
+      merged.status,
       nextPinHash,
       id,
     ],
@@ -2013,6 +2060,7 @@ export async function createAttendanceLog(
             );
     const record: AttendanceLog = {
       ...cleanInput,
+      labor: cleanInput.labor ?? '',
       id: nextId(store.attendanceLogs),
       worked_hours: calc.workedHours,
       overtime_hours: calc.overtimeHours,
@@ -2054,13 +2102,14 @@ export async function createAttendanceLog(
           );
 
   const [res] = await pool.execute<ResultSetHeader>(
-    `INSERT INTO attendance_logs (worker_id, work_date, work_center, role_performed, work_zone, used_equipment, used_unit_ids, shift_label, clock_in, clock_out, break_minutes, worked_hours, overtime_hours, status, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO attendance_logs (worker_id, work_date, work_center, role_performed, labor, work_zone, used_equipment, used_unit_ids, shift_label, clock_in, clock_out, break_minutes, worked_hours, overtime_hours, status, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       cleanInput.worker_id,
       cleanInput.work_date,
       cleanInput.work_center,
       cleanInput.role_performed,
+      cleanInput.labor ?? '',
       cleanInput.work_zone,
       cleanInput.used_equipment,
       serializedUnitIds,
@@ -2463,6 +2512,21 @@ export async function deleteProductionLog(id: number): Promise<void> {
   await pool.execute('DELETE FROM production_logs WHERE id = ?', [id]);
 }
 
+export async function deleteWorker(id: number): Promise<void> {
+  if (!isMariaDbConfigured()) {
+    const store = await readLocalStore();
+    store.workers = store.workers.filter((w) => w.id !== id);
+    store.attendanceLogs = store.attendanceLogs.filter((l) => l.worker_id !== id);
+    const pins = { ...(store._workerPinHashes ?? {}) };
+    delete pins[id];
+    store._workerPinHashes = pins;
+    await writeLocalStore(store);
+    return;
+  }
+  const pool = getPool();
+  await pool.execute('DELETE FROM workers WHERE id = ?', [id]);
+}
+
 export async function deleteFleetUnit(id: number): Promise<void> {
   if (!isMariaDbConfigured()) {
     const store = await readLocalStore();
@@ -2780,6 +2844,7 @@ export async function updateAttendanceLog(
     work_date: cleanPatch.work_date ?? prevWorkDate,
     work_center: cleanPatch.work_center ?? String(cur.work_center),
     role_performed: (cleanPatch.role_performed ?? cur.role_performed ?? 'planta') as AttendanceLog['role_performed'],
+    labor: cleanPatch.labor ?? String(cur.labor || ''),
     work_zone: cleanPatch.work_zone ?? String(cur.work_zone || ''),
     used_equipment: cleanPatch.used_equipment ?? String(cur.used_equipment || ''),
     used_unit_ids: cleanPatch.used_unit_ids ?? prevUnitIds,
@@ -2818,13 +2883,14 @@ export async function updateAttendanceLog(
 
   await pool.execute(
     `UPDATE attendance_logs
-     SET worker_id = ?, work_date = ?, work_center = ?, role_performed = ?, work_zone = ?, used_equipment = ?, used_unit_ids = ?, shift_label = ?, clock_in = ?, clock_out = ?, break_minutes = ?, worked_hours = ?, overtime_hours = ?, status = ?, notes = ?
+     SET worker_id = ?, work_date = ?, work_center = ?, role_performed = ?, labor = ?, work_zone = ?, used_equipment = ?, used_unit_ids = ?, shift_label = ?, clock_in = ?, clock_out = ?, break_minutes = ?, worked_hours = ?, overtime_hours = ?, status = ?, notes = ?
      WHERE id = ?`,
     [
       merged.worker_id,
       merged.work_date,
       merged.work_center,
       merged.role_performed,
+      merged.labor,
       merged.work_zone,
       merged.used_equipment,
       merged.used_unit_ids.join(','),

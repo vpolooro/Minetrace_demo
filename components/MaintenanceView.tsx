@@ -204,7 +204,7 @@ export function MaintenanceView({
                 setErrorMsg('');
                 setShowTaskModal(true);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 shadow-xs"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Nueva Orden / Avería</span>
@@ -216,7 +216,7 @@ export function MaintenanceView({
                 setErrorMsg('');
                 setShowDeadlineModal(true);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 shadow-xs"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Nuevo Plazo / ITV / Seguro</span>
@@ -227,26 +227,27 @@ export function MaintenanceView({
 
       {/* Section A: Maintenance & Repair History */}
       {subTab === 'tareas' && (
-        <section className="bg-white border border-slate-200 rounded-lg">
-          <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Historial y Planificación de Mantenimiento
+              <h2 className="text-base font-semibold text-white flex items-center gap-2">
+                <Wrench className="h-5 w-5 text-amber-400" aria-hidden="true" />
+                <span>Historial y Planificación de Mantenimiento</span>
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-300 mt-0.5">
                 Trabajos preventivos previstos, reparaciones y registro de averías por unidad
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md self-start sm:self-auto">
+            <div className="flex items-center gap-1 p-1 bg-slate-800/80 border border-slate-700 rounded-md self-start sm:self-auto">
               {(['todos', 'previsto', 'en_curso', 'completado'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setStatusFilter(st)}
-                  className={`px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-3 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 ${
                     statusFilter === st
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   {st === 'todos'
@@ -353,17 +354,17 @@ export function MaintenanceView({
 
       {/* Section B: ITV, Insurance, Cards & Compliance Deadlines */}
       {subTab === 'plazos' && (
-        <section className="bg-white border border-slate-200 rounded-lg">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+        <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex items-center justify-between text-white">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Control de ITV, Seguros, Tarjetas y Revisiones Oficiales
+              <h2 className="text-base font-semibold text-white flex items-center gap-2">
+                <CalendarClock className="h-5 w-5 text-amber-400" aria-hidden="true" />
+                <span>Control de ITV, Seguros, Tarjetas y Revisiones Oficiales</span>
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-300 mt-0.5">
                 Avisos anticipados configurables antes de cada fecha límite
               </p>
             </div>
-            <CalendarClock className="h-4 w-4 text-slate-400" aria-hidden="true" />
           </div>
 
           <div className="overflow-x-auto">

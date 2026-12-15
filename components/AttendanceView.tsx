@@ -14,7 +14,6 @@ import {
   Plus,
   Truck,
   UserCheck,
-  UserPlus,
   X,
 } from 'lucide-react';
 import type {
@@ -115,7 +114,6 @@ export function AttendanceView({
   const [dateTo, setDateTo] = useState<string>('');
 
   const [showLogModal, setShowLogModal] = useState(false);
-  const [showWorkerModal, setShowWorkerModal] = useState(false);
   const [clockOutTarget, setClockOutTarget] = useState<{
     id: number;
     workerName: string;
@@ -136,6 +134,7 @@ export function AttendanceView({
   const [quickRole, setQuickRole] = useState<WorkerRole>(
     firstWorker?.role_type ?? 'maquinista',
   );
+  const [quickLabor, setQuickLabor] = useState<string>('Extracción y Arranque en Frente');
   const [quickCenter, setQuickCenter] = useState<string>(
     firstWorker?.work_center ?? 'Cantera Norte · Frente Calizo',
   );
@@ -148,6 +147,7 @@ export function AttendanceView({
     worker_id: firstWorker ? String(firstWorker.id) : '',
     work_date: '2026-12-15',
     role_performed: (firstWorker?.role_type ?? 'maquinista') as WorkerRole,
+    labor: 'Extracción y Arranque en Frente',
     work_center: firstWorker?.work_center ?? 'Cantera Norte · Frente Calizo',
     work_zone: 'Frente Calizo Nivel 2',
     used_unit_ids: [] as number[],
@@ -159,16 +159,6 @@ export function AttendanceView({
     manual_worked_hours: '',
     status: 'completado' as AttendanceStatus,
     notes: '',
-  });
-
-  // New worker modal state
-  const [workerForm, setWorkerForm] = useState({
-    employee_code: '',
-    full_name: '',
-    role_type: 'maquinista' as WorkerRole,
-    work_center: 'Cantera Norte · Frente Calizo',
-    scheduled_shift: '07:00 - 15:00',
-    daily_contract_hours: '8',
   });
 
   const configuredRoles = getConfiguredWorkerRoles(
@@ -302,13 +292,14 @@ export function AttendanceView({
           work_date: '2026-12-15',
           work_center: quickCenter || w?.work_center || 'Cantera Norte',
           role_performed: quickRole,
+          labor: quickLabor,
           work_zone: quickZone || quickCenter,
           used_equipment: quickEquipment,
           used_unit_ids: [],
           shift_label: w?.scheduled_shift || 'Mañana',
           clock_in: quickTime,
           clock_out: null,
-          break_minutes: 30,
+          break_minutes: 0,
           status: 'en_jornada',
           notes: '',
         }),
@@ -385,6 +376,7 @@ export function AttendanceView({
           worker_id: Number(logForm.worker_id),
           work_date: logForm.work_date,
           role_performed: logForm.role_performed,
+          labor: logForm.labor,
           work_center: logForm.work_center,
           work_zone: logForm.work_zone,
           used_unit_ids: logForm.used_unit_ids,
@@ -404,35 +396,6 @@ export function AttendanceView({
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Error al guardar jornada');
       setShowLogModal(false);
-      await onRefresh();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error inesperado');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleCreateWorker(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitting(true);
-    setErrorMsg('');
-    try {
-      const res = await erpFetch('/api/erp/workers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(workerForm),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Error al crear trabajador');
-      setShowWorkerModal(false);
-      setWorkerForm({
-        employee_code: '',
-        full_name: '',
-        role_type: 'maquinista',
-        work_center: 'Cantera Norte · Frente Calizo',
-        scheduled_shift: '07:00 - 15:00',
-        daily_contract_hours: '8',
-      });
       await onRefresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error inesperado');
@@ -530,13 +493,14 @@ export function AttendanceView({
       </section>
 
       {/* Quick Clock-In & Active Shifts Panel */}
-      <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden space-y-5">
+        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Terminal de Fichaje en Supervisión
+            <h2 className="text-base font-semibold text-white flex items-center gap-2">
+              <Clock className="h-5 w-5 text-amber-400" aria-hidden="true" />
+              <span>Terminal de Fichaje en Supervisión</span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-300 mt-0.5">
               Registre entradas rápidas con puesto, zona y maquinaria o vehículos asignados
             </p>
           </div>
@@ -547,24 +511,15 @@ export function AttendanceView({
                 setErrorMsg('');
                 setShowLogModal(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-400 text-slate-950 rounded-md hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0 shadow-xs"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Registrar Jornada</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMsg('');
-                setShowWorkerModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-            >
-              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Alta Trabajador</span>
-            </button>
           </div>
         </div>
+
+        <div className="px-5 pb-5 space-y-5">
 
         {/* Clock-in form */}
         <form
@@ -647,7 +602,7 @@ export function AttendanceView({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap disabled:opacity-60"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 transition-colors whitespace-nowrap disabled:opacity-60 shadow-xs"
             >
               <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Fichar Entrada</span>
@@ -714,7 +669,7 @@ export function AttendanceView({
                           clockIn: shift.clock_in,
                         });
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-800 rounded-md hover:bg-slate-100 whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-600 text-white rounded-md hover:bg-red-700 whitespace-nowrap shrink-0 shadow-xs"
                     >
                       <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Fichar Salida</span>
@@ -725,6 +680,7 @@ export function AttendanceView({
             </div>
           </div>
         )}
+        </div>
       </section>
 
       {/* Filters Bar for Worker, Center & Zone Query */}
@@ -741,7 +697,7 @@ export function AttendanceView({
                 onClick={() => setRoleFilter(item.id)}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
                   roleFilter === item.id
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -816,13 +772,14 @@ export function AttendanceView({
       </section>
 
       {/* Aggregated Hours Summary by Worker & Center */}
-      <section className="bg-white border border-slate-200 rounded-lg">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex items-center justify-between text-white">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Cómputo de Horas por Trabajador y Centro
+            <h2 className="text-base font-semibold text-white flex items-center gap-2">
+              <UserCheck className="h-5 w-5 text-amber-400" aria-hidden="true" />
+              <span>Cómputo de Horas por Trabajador y Centro</span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-300 mt-0.5">
               Resumen de jornadas, zonas asignadas, horas trabajadas y horas extra
             </p>
           </div>
@@ -844,7 +801,7 @@ export function AttendanceView({
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {workerSummaries.map((row) => (
-                <tr key={row.worker.id} className="hover:bg-slate-50 transition-colors">
+                <tr key={row.worker.id} className="odd:bg-white even:bg-amber-50/60 hover:bg-amber-100/40 transition-colors">
                   <td className="py-2.5 px-4">
                     <button
                       type="button"
@@ -907,12 +864,13 @@ export function AttendanceView({
       </section>
 
       {/* Detailed Attendance Logs Table */}
-      <section className="bg-white border border-slate-200 rounded-lg">
-        <div className="px-5 py-4 border-b border-slate-200">
-          <h2 className="text-base font-semibold text-slate-900">
-            Registro Detallado de Fichajes, Zonas y Equipos Utilizados
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 text-white">
+          <h2 className="text-base font-semibold text-white flex items-center gap-2">
+            <ClipboardClock className="h-5 w-5 text-amber-400" aria-hidden="true" />
+            <span>Registro Detallado de Fichajes, Zonas y Equipos Utilizados</span>
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-300 mt-0.5">
             Puesto desempeñado, zona de trabajo, maquinaria o vehículos usados y horas computadas
           </p>
         </div>
@@ -943,7 +901,7 @@ export function AttendanceView({
                   const equipmentLabel = formatEquipmentDisplay(log, data.fleetUnits);
                   const segInfo = daySegmentInfo.get(log.id);
                   return (
-                    <tr key={log.id} className="hover:bg-slate-50 transition-colors">
+                    <tr key={log.id} className="odd:bg-white even:bg-amber-50/60 hover:bg-amber-100/40 transition-colors">
                       <td className="py-2.5 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                         <div>{formatDateEs(log.work_date)}</div>
                         {segInfo && segInfo.count > 1 && (
@@ -1380,153 +1338,6 @@ export function AttendanceView({
                   className="px-4 py-2 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 disabled:opacity-60"
                 >
                   {submitting ? 'Guardando...' : 'Guardar Registro'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: New Worker */}
-      {showWorkerModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 shadow-xl">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-              <h3 className="text-base font-semibold text-slate-900">
-                Alta de Trabajador en Plantilla
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowWorkerModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
-                aria-label="Cerrar"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateWorker} className="mt-4 space-y-3.5">
-              {errorMsg && (
-                <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded">
-                  {errorMsg}
-                </div>
-              )}
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Código Emp.
-                  </label>
-                  <input
-                    required
-                    value={workerForm.employee_code}
-                    onChange={(e) =>
-                      setWorkerForm({ ...workerForm, employee_code: e.target.value })
-                    }
-                    placeholder="EMP-009"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Nombre y Apellidos
-                  </label>
-                  <input
-                    required
-                    value={workerForm.full_name}
-                    onChange={(e) =>
-                      setWorkerForm({ ...workerForm, full_name: e.target.value })
-                    }
-                    placeholder="Sergio Domínguez"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Categoría / Puesto
-                  </label>
-                  <select
-                    value={workerForm.role_type}
-                    onChange={(e) =>
-                      setWorkerForm({
-                        ...workerForm,
-                        role_type: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
-                  >
-                    {activeRoles.map((role) => (
-                      <option key={role.code} value={role.code}>
-                        {role.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Centro Asignado
-                  </label>
-                  <input
-                    required
-                    value={workerForm.work_center}
-                    onChange={(e) =>
-                      setWorkerForm({ ...workerForm, work_center: e.target.value })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Horario Habitual
-                  </label>
-                  <input
-                    required
-                    value={workerForm.scheduled_shift}
-                    onChange={(e) =>
-                      setWorkerForm({ ...workerForm, scheduled_shift: e.target.value })
-                    }
-                    list="erp-shift-suggestions"
-                    placeholder="07:00 - 15:00"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Jornada Diaria Contrato (h)
-                  </label>
-                  <input
-                    required
-                    type="number"
-                    step="0.5"
-                    min="1"
-                    max="16"
-                    value={workerForm.daily_contract_hours}
-                    onChange={(e) =>
-                      setWorkerForm({
-                        ...workerForm,
-                        daily_contract_hours: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowWorkerModal(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-60"
-                >
-                  {submitting ? 'Guardando...' : 'Dar de Alta'}
                 </button>
               </div>
             </form>

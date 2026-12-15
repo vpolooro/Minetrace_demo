@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Factory, Plus, X } from 'lucide-react';
+import { BarChart3, Factory, Plus, X } from 'lucide-react';
 import type { ErpSnapshot, ShiftType } from '@/lib/types';
 import { erpFetch } from '@/lib/client-auth';
 import {
@@ -86,6 +86,30 @@ export function ProductionView({
     }
   }
 
+  const [sortField, setSortField] = useState<'production_date' | 'batch_code' | 'shift' | 'tons_produced' | 'operating_hours'>('production_date');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+
+  function handleSort(field: typeof sortField) {
+    if (sortField === field) {
+      setSortDir(sortDir === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortField(field);
+      setSortDir('desc');
+    }
+  }
+
+  const sortedProductionLogs = [...data.productionLogs].sort((a, b) => {
+    let valA: any = a[sortField];
+    let valB: any = b[sortField];
+    if (typeof valA === 'string') {
+      valA = valA.toLowerCase();
+      valB = (valB as string).toLowerCase();
+    }
+    if (valA < valB) return sortDir === 'asc' ? -1 : 1;
+    if (valA > valB) return sortDir === 'asc' ? 1 : -1;
+    return 0;
+  });
+
   return (
     <div className="space-y-6">
       {/* Top KPI Row */}
@@ -123,13 +147,15 @@ export function ProductionView({
       </div>
 
       {/* Cost Structure Bar + Action */}
-      <section className="bg-white border border-slate-200 rounded-lg p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Cost Structure Bar + Action */}
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-white">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Estructura de Costes de Producción
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <BarChart3 className="h-5 w-5 text-amber-400" aria-hidden="true" />
+              <span>Estructura de Costes de Producción</span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-300 mt-0.5">
               Distribución por partida entre voladura, energía, desgaste, personal y mantenimiento
             </p>
           </div>
@@ -139,82 +165,104 @@ export function ProductionView({
               setErrorMsg('');
               setShowModal(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-md transition-colors whitespace-nowrap shrink-0 shadow-xs"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Nuevo Parte de Producción</span>
           </button>
         </div>
 
-        {/* Stacked proportional bar */}
-        <div className="mt-5 h-3.5 w-full bg-slate-100 rounded-sm overflow-hidden flex">
-          {costBreakdown.map((item) => {
-            const pct = grandCost > 0 ? (item.value / grandCost) * 100 : 0;
-            return (
-              <div
-                key={item.label}
-                className={`${item.color} h-full`}
-                style={{ width: `${pct}%` }}
-                title={`${item.label}: ${formatCurrency(item.value, 0)}`}
-              />
-            );
-          })}
-        </div>
+        <div className="p-5">
+          {/* Stacked proportional bar */}
+          <div className="h-3.5 w-full bg-slate-100 rounded-sm overflow-hidden flex">
+            {costBreakdown.map((item) => {
+              const pct = grandCost > 0 ? (item.value / grandCost) * 100 : 0;
+              return (
+                <div
+                  key={item.label}
+                  className={`${item.color} h-full`}
+                  style={{ width: `${pct}%` }}
+                  title={`${item.label}: ${formatCurrency(item.value, 0)}`}
+                />
+              );
+            })}
+          </div>
 
-        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {costBreakdown.map((item) => {
-            const pct = grandCost > 0 ? (item.value / grandCost) * 100 : 0;
-            return (
-              <div key={item.label} className="text-xs">
-                <div className="flex items-center gap-2 text-slate-600">
-                  <span className={`inline-block h-2.5 w-2.5 rounded-xs ${item.color}`} />
-                  <span className="truncate">{item.label}</span>
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {costBreakdown.map((item) => {
+              const pct = grandCost > 0 ? (item.value / grandCost) * 100 : 0;
+              return (
+                <div key={item.label} className="text-xs">
+                  <div className="flex items-center gap-2 text-slate-600">
+                    <span className={`inline-block h-2.5 w-2.5 rounded-xs ${item.color}`} />
+                    <span className="truncate">{item.label}</span>
+                  </div>
+                  <div className="mt-1 font-mono font-semibold text-slate-900 tabular-nums">
+                    {formatCurrency(item.value, 0)} ({formatNumber(pct, 1)}%)
+                  </div>
                 </div>
-                <div className="mt-1 font-mono font-semibold text-slate-900 tabular-nums">
-                  {formatCurrency(item.value, 0)} ({formatNumber(pct, 1)}%)
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       </section>
 
       {/* Production Logs Table */}
-      <section className="bg-white border border-slate-200 rounded-lg">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex items-center justify-between text-white">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Partes Diarios de Maquinaria y Lotes
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Factory className="h-5 w-5 text-amber-400" aria-hidden="true" />
+              <span>Partes Diarios de Maquinaria y Lotes</span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Cada parte suma automáticamente las toneladas producidas al acopio correspondiente
+            <p className="text-xs text-slate-300 mt-0.5">
+              Haga clic en las cabeceras para ordenar. Filas alternadas con tonos pastel tenues.
             </p>
           </div>
-          <Factory className="h-4 w-4 text-slate-400" aria-hidden="true" />
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
-                <th className="py-2.5 px-4">Lote · Fecha</th>
-                <th className="py-2.5 px-4">Turno</th>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                <th
+                  onClick={() => handleSort('batch_code')}
+                  className="py-2.5 px-4 cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                >
+                  Lote · Fecha {sortField === 'batch_code' && (sortDir === 'asc' ? '▲' : '▼')}
+                </th>
+                <th
+                  onClick={() => handleSort('shift')}
+                  className="py-2.5 px-4 cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                >
+                  Turno {sortField === 'shift' && (sortDir === 'asc' ? '▲' : '▼')}
+                </th>
                 <th className="py-2.5 px-4">Equipo / Línea</th>
                 <th className="py-2.5 px-4">Acopio Destino</th>
-                <th className="py-2.5 px-4 text-right">Producción</th>
-                <th className="py-2.5 px-4 text-right">Horas</th>
+                <th
+                  onClick={() => handleSort('tons_produced')}
+                  className="py-2.5 px-4 text-right cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                >
+                  Producción {sortField === 'tons_produced' && (sortDir === 'asc' ? '▲' : '▼')}
+                </th>
+                <th
+                  onClick={() => handleSort('operating_hours')}
+                  className="py-2.5 px-4 text-right cursor-pointer hover:bg-slate-100 transition-colors select-none"
+                >
+                  Horas {sortField === 'operating_hours' && (sortDir === 'asc' ? '▲' : '▼')}
+                </th>
                 <th className="py-2.5 px-4 text-right">Coste Total</th>
                 <th className="py-2.5 px-4 text-right">Coste / t</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {data.productionLogs.map((log) => {
+              {sortedProductionLogs.map((log) => {
                 const sp = data.stockpiles.find((s) => s.id === log.stockpile_id);
                 const total = calcProductionTotalCost(log);
                 const unitCost = log.tons_produced > 0 ? total / log.tons_produced : 0;
                 const tph = log.operating_hours > 0 ? log.tons_produced / log.operating_hours : 0;
                 return (
-                  <tr key={log.id} className="hover:bg-slate-50 transition-colors">
+                  <tr key={log.id} className="odd:bg-white even:bg-slate-50/70 hover:bg-amber-50/40 transition-colors">
                     <td className="py-3 px-4">
                       <div className="font-mono text-xs font-semibold text-slate-900">
                         {log.batch_code}
