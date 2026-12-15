@@ -1,0 +1,6 @@
+{
+  "name": "CanteraGestión ERP",
+  "description": "Sistema ERP integral para canteras con control de inventario y acopios, gestión de maquinaria y costes de producción, y control unificado de flota de vehículos, mantenimiento, ITV y consumos en MariaDB.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
