@@ -30,13 +30,17 @@ export function InventoryView({
   data,
   onRefresh,
   permissions = { read: true, create: true, modify: true },
+  initialSubTab = 'acopios',
+  initialMapZone,
 }: {
   data: ErpSnapshot;
   onRefresh: () => Promise<void>;
   permissions?: ModulePermissions;
+  initialSubTab?: 'acopios' | 'plano';
+  initialMapZone?: string;
 }) {
-  const [activeSubTab, setActiveSubTab] = useState<'acopios' | 'plano'>('acopios');
-  const [selectedMapZone, setSelectedMapZone] = useState<string | undefined>(undefined);
+  const [activeSubTab, setActiveSubTab] = useState<'acopios' | 'plano'>(initialSubTab);
+  const [selectedMapZone, setSelectedMapZone] = useState<string | undefined>(initialMapZone);
   const [search, setSearch] = useState('');
   const [zoneFilter, setZoneFilter] = useState<string[]>([]);
   const [granulometryFilter, setGranulometryFilter] = useState<string[]>([]);

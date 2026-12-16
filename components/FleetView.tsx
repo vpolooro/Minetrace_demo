@@ -188,7 +188,7 @@ export function FleetView({
             theme="dark"
           />
         }
-        defaultOpen={false}
+        defaultOpen={true}
         contentClassName="p-5 space-y-5 bg-slate-50/50 rounded-b-lg"
       >
         {/* Toolbar with Multi-Select Filters */}

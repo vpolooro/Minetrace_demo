@@ -7,8 +7,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Database,
-  Download,
   Factory,
   Layers,
   Truck,
@@ -26,7 +24,7 @@ import {
 } from '@/lib/format';
 import { canViewSection } from '@/lib/permissions';
 import { FleetStatusText } from './StatusIndicator';
-import { WorkZonesRowMatrix } from './ZoneStripMatrix';
+import { StockpileZonesRowMatrix, WorkZonesRowMatrix } from './ZoneStripMatrix';
 
 export type NavTab =
   | 'resumen'
@@ -106,19 +104,18 @@ export function OverviewView({
   );
 
   const showZonesMatrix = canViewSection(permissions, 'zonas_matriz');
+  const showStockpileZonesMatrix = canViewSection(permissions, 'zonas_acopio_matriz');
   const showKpis = canViewSection(permissions, 'kpis');
   const showAlerts = canViewSection(permissions, 'alertas');
   const showFleetWorkshop = canViewSection(permissions, 'flota_taller');
-  const showSqlCard = canViewSection(permissions, 'despliegue_sql');
   const showStockpilesSummary = canViewSection(permissions, 'resumen_acopios');
 
-  const showRightSplit = showFleetWorkshop || showSqlCard;
-  const showAnySplit = showAlerts || showRightSplit;
+  const showAnySplit = showAlerts || showFleetWorkshop;
   const hasAnyVisibleSection =
-    showZonesMatrix || showKpis || showAnySplit || showStockpilesSummary;
+    showZonesMatrix || showStockpileZonesMatrix || showKpis || showAnySplit || showStockpilesSummary;
 
   const isAlertsVisible = openPanels.alertas && showAlerts;
-  const isFleetVisible = openPanels.flota && showRightSplit;
+  const isFleetVisible = openPanels.flota && showFleetWorkshop;
   const isProdVisible = openPanels.produccion;
   const isStockpilesVisible = openPanels.acopios && showStockpilesSummary;
 
@@ -136,6 +133,15 @@ export function OverviewView({
           data={data}
           defaultOpen={true}
           onOpenZoneMap={() => onNavigate('presencia', 'plano')}
+        />
+      )}
+
+      {/* Segunda sección: Matriz visual de zonas de acopio (por defecto desplegada) */}
+      {showStockpileZonesMatrix && (
+        <StockpileZonesRowMatrix
+          data={data}
+          defaultOpen={true}
+          onOpenStockpileMap={(zoneName) => onNavigate('inventario', `plano:${zoneName}`)}
         />
       )}
 
@@ -648,41 +654,6 @@ export function OverviewView({
                       </button>
                     ))
                   )}
-                </div>
-              </div>
-            )}
-
-            {/* MariaDB Host Deployment Card */}
-            {showSqlCard && (
-              <div className="bg-white border border-slate-200 rounded-lg overflow-hidden shadow-xs">
-                <div className="bg-slate-900 border-l-4 border-violet-400 border-b border-slate-800 px-5 py-3.5 text-white">
-                  <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Database className="h-4 w-4 text-violet-400" aria-hidden="true" />
-                    <span>Despliegue en Servidor MariaDB</span>
-                  </h2>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Conexión SQL para persistencia de datos en cantera y hosting local
-                  </p>
-                </div>
-                <div className="p-5">
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {data.storageEngine === 'mariadb'
-                      ? 'Conectado a su instancia MariaDB mediante variables de entorno del servidor.'
-                      : 'Modo vista previa activo. Para conectar a su servidor MariaDB alojado, importe el esquema SQL y defina MARIADB_HOST, MARIADB_PORT, MARIADB_USER, MARIADB_PASSWORD y MARIADB_DATABASE en su host.'}
-                  </p>
-                  <div className="mt-4 flex flex-wrap items-center gap-3">
-                    <a
-                      href="/api/erp/schema"
-                      download="schema_mariadb.sql"
-                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 shadow-xs transition-colors whitespace-nowrap"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Descargar schema_mariadb.sql</span>
-                    </a>
-                    <span className="text-xs text-slate-500 font-mono">
-                      11 tablas InnoDB · utf8mb4
-                    </span>
-                  </div>
                 </div>
               </div>
             )}

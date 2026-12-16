@@ -149,10 +149,10 @@ export const DEFAULT_ERP_SETTINGS: ErpSettings = {
     app_name: DEFAULT_APP_NAME,
     logo_url: DEFAULT_APP_LOGO_URL,
     sql: {
-      host: 'localhost',
+      host: '192.168.30.100',
       port: 3306,
-      database: 'cantera_erp',
-      user: 'cantera_user',
+      database: 'minetracesql',
+      user: 'root',
       use_ssl: false,
     },
     smtp: {

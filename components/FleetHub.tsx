@@ -6,8 +6,6 @@ import { canViewSection } from '@/lib/permissions';
 import { FleetView } from './FleetView';
 import { MaintenanceView } from './MaintenanceView';
 import { FuelComparisonView } from './FuelComparisonView';
-import { WorkZonesRowMatrix } from './ZoneStripMatrix';
-import type { NavTab } from './OverviewView';
 
 export type FleetSubTab = 'unidades' | 'mantenimiento' | 'consumos';
 
@@ -18,7 +16,6 @@ export function FleetHub({
   onSelectUnit,
   onRefresh,
   permissions = { read: true, create: true, modify: true },
-  onNavigate,
 }: {
   data: ErpSnapshot;
   subTab: FleetSubTab;
@@ -26,9 +23,7 @@ export function FleetHub({
   onSelectUnit: (unit: FleetUnit) => void;
   onRefresh: () => Promise<void>;
   permissions?: ModulePermissions;
-  onNavigate?: (tab: NavTab, subTab?: string) => void;
 }) {
-  const showZonesMatrix = canViewSection(permissions, 'zonas_matriz');
   const showUnidades = canViewSection(permissions, 'unidades');
   const showMantenimiento = canViewSection(permissions, 'mantenimiento');
   const showConsumos = canViewSection(permissions, 'consumos');
@@ -43,7 +38,7 @@ export function FleetHub({
     ? subTab
     : (visibleSubTabs[0] ?? null);
 
-  const hasAnyVisibleSection = showZonesMatrix || visibleSubTabs.length > 0;
+  const hasAnyVisibleSection = visibleSubTabs.length > 0;
 
   return (
     <div className="space-y-5">
@@ -51,14 +46,6 @@ export function FleetHub({
         <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-slate-500">
           No hay secciones visibles habilitadas para tu perfil en Flotas de Vehículos.
         </div>
-      )}
-
-      {/* Primera sección: Matriz de 1 fila con zonas de trabajo en zoom y globos */}
-      {showZonesMatrix && (
-        <WorkZonesRowMatrix
-          data={data}
-          onOpenZoneMap={onNavigate ? () => onNavigate('presencia', 'plano') : undefined}
-        />
       )}
 
       {/* Sub-navigation bar */}

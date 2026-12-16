@@ -1,13 +1,13 @@
 -- ============================================================================
--- CanteraGestión ERP — Esquema Completo para MariaDB (10.6+ / 11.x)
+-- MINETRACE ERP — Esquema Completo para MariaDB (10.6+ / 11.x)
 -- Motor: InnoDB | Codificación: utf8mb4_unicode_ci
 -- ============================================================================
 
-CREATE DATABASE IF NOT EXISTS cantera_erp
+CREATE DATABASE IF NOT EXISTS minetracesql
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;
 
-USE cantera_erp;
+USE minetracesql;
 
 -- 1. Acopios y Existencias de Áridos
 CREATE TABLE IF NOT EXISTS stockpiles (

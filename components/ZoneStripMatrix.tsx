@@ -117,7 +117,7 @@ interface WorkZoneColumnItem {
 export function WorkZonesRowMatrix({
   data,
   title = 'Zonas de Trabajo Activas · Vista Zoom y Globos',
-  defaultOpen = false,
+  defaultOpen = true,
   onOpenZoneMap,
 }: {
   data: ErpSnapshot;
@@ -420,10 +420,12 @@ export function WorkZonesRowMatrix({
 export function StockpileZonesRowMatrix({
   data,
   title = 'Zonas de Acopios · Matriz Visual de Existencias',
+  defaultOpen = true,
   onOpenStockpileMap,
 }: {
   data: ErpSnapshot;
   title?: string;
+  defaultOpen?: boolean;
   onOpenStockpileMap?: (zoneName: string) => void;
 }) {
   const stockpileById = useMemo(() => {
@@ -497,7 +499,7 @@ export function StockpileZonesRowMatrix({
           </span>
         </div>
       }
-      defaultOpen={false}
+      defaultOpen={defaultOpen}
     >
       {/* Single-Row Matrix: 1 row × N columns (horizontal scroll if needed, never wraps) */}
       <div className="p-3 bg-slate-50/70 rounded-b-lg">

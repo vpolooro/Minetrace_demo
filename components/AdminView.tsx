@@ -10,6 +10,7 @@ import {
   ClipboardClock,
   Copy,
   Database,
+  Download,
   Factory,
   Image as ImageIcon,
   KeyRound,
@@ -1584,6 +1585,36 @@ export function AdminView({
                         Usar conexión cifrada SSL/TLS hacia MariaDB
                       </span>
                     </label>
+                  </div>
+                </div>
+
+                {/* Despliegue en Servidor MariaDB (migrado desde Resumen Operativo) */}
+                <div className="pt-4 border-t border-slate-200">
+                  <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                        <Database className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                        <span>Despliegue en Servidor MariaDB</span>
+                      </h4>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {data.storageEngine === 'mariadb'
+                          ? 'Conectado a su instancia MariaDB mediante variables de entorno del servidor.'
+                          : 'Modo vista previa activo. Para conectar a su servidor MariaDB alojado, importe el esquema SQL y defina MARIADB_HOST, MARIADB_PORT, MARIADB_USER, MARIADB_PASSWORD y MARIADB_DATABASE en su host.'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                      <a
+                        href="/api/erp/schema"
+                        download="schema_mariadb.sql"
+                        className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 shadow-xs transition-colors whitespace-nowrap"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Descargar schema_mariadb.sql</span>
+                      </a>
+                      <span className="text-xs text-slate-500 font-mono whitespace-nowrap">
+                        11 tablas InnoDB · utf8mb4
+                      </span>
+                    </div>
                   </div>
                 </div>
               </CollapsibleSection>

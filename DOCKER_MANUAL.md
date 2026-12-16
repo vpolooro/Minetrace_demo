@@ -8,7 +8,7 @@ Este manual detalla los pasos necesarios para desplegar la aplicación **Minetra
 Asegúrate de que tu servidor (Linux Ubuntu/Debian, CentOS, etc.) cuenta con:
 1. **Docker Engine** instalado (versión 24.0 o superior).
 2. **Docker Compose** instalado (versión v2 o superior).
-3. Puerto **3000** (para la aplicación) y opcionalmente **3306** (para MariaDB) libres en el firewall.
+3. Puerto **4000** (para la aplicación) y opcionalmente **3306** (para MariaDB) libres en el firewall.
 
 ---
 
@@ -22,31 +22,31 @@ cd Minetrace_demo
 
 ---
 
-## Paso 2: Configurar Variables de Entorno (Opcional)
-El archivo `docker-compose.yml` ya incluye una configuración optimizada con credenciales por defecto para MariaDB y la aplicación. Si deseas modificarlas (contraseñas seguras, puertos o secretos JWT), edita el archivo `docker-compose.yml`:
+## Paso 2: Configurar Variables de Entorno y Base de Datos
+El archivo `docker-compose.yml` ya apunta al servidor MariaDB externo en `192.168.30.100` (puerto `3306`, base de datos `minetracesql`, usuario `root`). Antes de arrancar, asegúrate de haber importado `database/schema_mariadb.sql` en ese servidor MariaDB. Si deseas modificar algún parámetro o secreto JWT, edita el archivo `docker-compose.yml` (o define `MARIADB_PASSWORD` en `.env`):
 
 ```yaml
 environment:
-  - MARIADB_HOST=db
-  - MARIADB_USER=erp_user
-  - MARIADB_PASSWORD=tu_contraseña_segura
-  - MARIADB_DATABASE=minetrace_erp
+  - PORT=4000
+  - MARIADB_HOST=192.168.30.100
+  - MARIADB_PORT=3306
+  - MARIADB_USER=root
+  - MARIADB_DATABASE=minetracesql
   - JWT_SECRET=tu_secreto_jwt_aleatorio
 ```
 
 ---
 
-## Paso 3: Construir y Levantar los Contenedores
-Ejecuta el siguiente comando de Docker Compose para compilar la imagen de producción de Next.js y arrancar el servidor de base de datos MariaDB:
+## Paso 3: Construir y Levantar el Contenedor
+Ejecuta el siguiente comando de Docker Compose para compilar la imagen de producción de Next.js y arrancar la aplicación conectada al servidor MariaDB (`192.168.30.100`):
 
 ```bash
 docker compose up --build -d
 ```
 
 ### ¿Qué hace este comando?
-- Levanta el contenedor de **MariaDB** (`minetrace_db`) con persistencia de datos en un volumen Docker (`mariadb_data`).
-- Espera a que la base de datos esté lista mediante un healthcheck.
-- Compila la aplicación Next.js en modo optimizado `standalone` (`minetrace_app`) y la expone en el puerto `3000`.
+- Compila la aplicación Next.js en modo optimizado `standalone` (`minetrace_app`) y la expone en el puerto `4000`.
+- Conecta la aplicación directamente a la base de datos `minetracesql` en `192.168.30.100:3306`.
 
 ---
 
@@ -67,7 +67,7 @@ docker compose logs -f app
 
 ## Paso 5: Acceso a la Aplicación
 Abre tu navegador web y accede a:
-- **`http://<IP_DE_TU_SERVIDOR>:3000`**
+- **`http://<IP_DE_TU_SERVIDOR>:4000`**
 
 ### Credenciales iniciales por defecto (Administrador):
 - **Usuario:** `admin`

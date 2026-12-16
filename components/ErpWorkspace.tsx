@@ -109,6 +109,8 @@ export function ErpWorkspace({
   );
   const [fleetSubTab, setFleetSubTab] = useState<FleetSubTab>('unidades');
   const [attendanceSubTab, setAttendanceSubTab] = useState<'fichajes' | 'plano'>('fichajes');
+  const [inventorySubTab, setInventorySubTab] = useState<'acopios' | 'plano'>('acopios');
+  const [inventoryMapZone, setInventoryMapZone] = useState<string | undefined>(undefined);
   const [selectedUnitId, setSelectedUnitId] = useState<number | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -225,6 +227,18 @@ export function ErpWorkspace({
     }
     if (tab === 'presencia') {
       setAttendanceSubTab(subTab === 'plano' ? 'plano' : 'fichajes');
+    }
+    if (tab === 'inventario') {
+      if (subTab?.startsWith('plano:')) {
+        setInventorySubTab('plano');
+        setInventoryMapZone(subTab.slice('plano:'.length));
+      } else if (subTab === 'plano') {
+        setInventorySubTab('plano');
+        setInventoryMapZone(undefined);
+      } else {
+        setInventorySubTab('acopios');
+        setInventoryMapZone(undefined);
+      }
     }
     setMobileNavOpen(false);
   }
@@ -482,14 +496,16 @@ export function ErpWorkspace({
                     data={data}
                     onRefresh={refreshSnapshot}
                     permissions={prodPerms}
-                    onNavigate={handleNavigate}
                   />
                 )}
                 {effectiveTab === 'inventario' && (
                   <InventoryView
+                    key={`${inventorySubTab}-${inventoryMapZone ?? ''}`}
                     data={data}
                     onRefresh={refreshSnapshot}
                     permissions={invPerms}
+                    initialSubTab={inventorySubTab}
+                    initialMapZone={inventoryMapZone}
                   />
                 )}
                 {effectiveTab === 'flota' && (
@@ -500,7 +516,6 @@ export function ErpWorkspace({
                     onSelectUnit={handleSelectUnit}
                     onRefresh={refreshSnapshot}
                     permissions={fleetPerms}
-                    onNavigate={handleNavigate}
                   />
                 )}
                 {effectiveTab === 'presencia' && (

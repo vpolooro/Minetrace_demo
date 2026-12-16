@@ -15,19 +15,15 @@ import { downloadErpPdfReport } from '@/lib/pdf-reports';
 import { CollapsibleSection } from './CollapsibleSection';
 import { MultiSelectFilter } from './MultiSelectFilter';
 import { PdfExportButton } from './PdfExportButton';
-import { WorkZonesRowMatrix } from './ZoneStripMatrix';
-import type { NavTab } from './OverviewView';
 
 export function ProductionView({
   data,
   onRefresh,
   permissions = { read: true, create: true, modify: true },
-  onNavigate,
 }: {
   data: ErpSnapshot;
   onRefresh: () => Promise<void>;
   permissions?: ModulePermissions;
-  onNavigate?: (tab: NavTab, subTab?: string) => void;
 }) {
   const [showModal, setShowModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -268,12 +264,11 @@ export function ProductionView({
     });
   }
 
-  const showZonesMatrix = canViewSection(permissions, 'zonas_matriz');
   const showKpis = canViewSection(permissions, 'kpis');
   const showCostStructure = canViewSection(permissions, 'estructura_costes');
   const showProductionLogs = canViewSection(permissions, 'partes_produccion');
   const hasAnyVisibleSection =
-    showZonesMatrix || showKpis || showCostStructure || showProductionLogs;
+    showKpis || showCostStructure || showProductionLogs;
 
   return (
     <div className="space-y-6">
@@ -281,14 +276,6 @@ export function ProductionView({
         <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-slate-500">
           No hay secciones visibles habilitadas para tu perfil en Maquinaria y Producción.
         </div>
-      )}
-
-      {/* Primera sección: Matriz de 1 fila con zonas de trabajo en zoom y globos */}
-      {showZonesMatrix && (
-        <WorkZonesRowMatrix
-          data={data}
-          onOpenZoneMap={onNavigate ? () => onNavigate('presencia', 'plano') : undefined}
-        />
       )}
 
       {/* Top KPI Row */}
@@ -349,7 +336,7 @@ export function ProductionView({
               </button>
             ) : undefined
           }
-          defaultOpen={false}
+          defaultOpen={true}
           contentClassName="p-5"
         >
           {/* Stacked proportional bar */}

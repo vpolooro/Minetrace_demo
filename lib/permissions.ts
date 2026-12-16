@@ -106,6 +106,11 @@ export const APP_MODULES: readonly AppModuleMeta[] = [
         description: 'Tira superior con fotos de zonas de trabajo y globos en zoom',
       },
       {
+        id: 'zonas_acopio_matriz',
+        label: 'Matriz visual de zonas de acopio',
+        description: 'Tira con fotografías y poligonales de zonas de acopio',
+      },
+      {
         id: 'kpis',
         label: 'Indicadores clave (KPIs)',
         description: 'Existencias, coste medio, disponibilidad de flota y alertas',
@@ -121,11 +126,6 @@ export const APP_MODULES: readonly AppModuleMeta[] = [
         description: 'Unidades con intervención activa o incidencia abierta',
       },
       {
-        id: 'despliegue_sql',
-        label: 'Despliegue SQL MariaDB',
-        description: 'Estado del motor y descarga del esquema SQL',
-      },
-      {
         id: 'resumen_acopios',
         label: 'Resumen de acopios y márgenes',
         description: 'Tabla económica y volumétrica por granulometría',
@@ -138,11 +138,6 @@ export const APP_MODULES: readonly AppModuleMeta[] = [
     shortLabel: 'Maquinaria',
     description: 'Partes de producción, costes €/t y horas de planta',
     sections: [
-      {
-        id: 'zonas_matriz',
-        label: 'Matriz visual de zonas',
-        description: 'Tira superior con fotos de zonas de trabajo y globos',
-      },
       {
         id: 'kpis',
         label: 'Indicadores de producción',
@@ -199,11 +194,6 @@ export const APP_MODULES: readonly AppModuleMeta[] = [
     shortLabel: 'Flota',
     description: 'Vehículos, maquinaria, taller, combustible y vencimientos',
     sections: [
-      {
-        id: 'zonas_matriz',
-        label: 'Matriz visual de zonas',
-        description: 'Tira superior con fotos de zonas de trabajo y globos',
-      },
       {
         id: 'unidades',
         label: 'Vehículos y Máquinas',

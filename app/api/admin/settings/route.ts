@@ -95,10 +95,10 @@ export async function PUT(req: NextRequest) {
         app_name: sanitizeText(body.app_config?.app_name, 80) || DEFAULT_APP_NAME,
         logo_url: sanitizeImageUrl(body.app_config?.logo_url) || DEFAULT_APP_LOGO_URL,
         sql: {
-          host: sanitizeText(body.app_config?.sql?.host, 180) || 'localhost',
+          host: sanitizeText(body.app_config?.sql?.host, 180) || '192.168.30.100',
           port: Math.max(1, Math.min(65535, sanitizeInt(body.app_config?.sql?.port, 3306))),
-          database: sanitizeText(body.app_config?.sql?.database, 120) || 'cantera_erp',
-          user: sanitizeText(body.app_config?.sql?.user, 120) || 'cantera_user',
+          database: sanitizeText(body.app_config?.sql?.database, 120) || 'minetracesql',
+          user: sanitizeText(body.app_config?.sql?.user, 120) || 'root',
           use_ssl: Boolean(body.app_config?.sql?.use_ssl),
         },
         smtp: {
