@@ -12,12 +12,13 @@ Asegúrate de que tu servidor (Linux Ubuntu/Debian, CentOS, etc.) cuenta con:
 
 ---
 
-## Paso 1: Clonar el Repositorio
-Abre la terminal de tu servidor y clona el repositorio oficial:
+## Paso 1: Clonar el Repositorio en `/DATA/AppData/tracemine`
+Abre la terminal de tu servidor `192.168.30.100` y clona el repositorio oficial directamente dentro de `/DATA/AppData/tracemine`:
 
 ```bash
-git clone https://github.com/vpolooro/Minetrace_demo.git
-cd Minetrace_demo
+mkdir -p /DATA/AppData
+git clone https://github.com/vpolooro/Minetrace_demo.git /DATA/AppData/tracemine
+cd /DATA/AppData/tracemine
 ```
 
 ---
@@ -67,7 +68,7 @@ docker compose logs -f app
 
 ## Paso 5: Acceso a la Aplicación
 Abre tu navegador web y accede a:
-- **`http://<IP_DE_TU_SERVIDOR>:4000`**
+- **`http://192.168.30.100:4000`**
 
 ### Credenciales iniciales por defecto (Administrador):
 - **Usuario:** `admin`
@@ -75,18 +76,19 @@ Abre tu navegador web y accede a:
 
 ---
 
-## Comandos Útiles de Mantenimiento
+## Comandos Útiles de Mantenimiento (desde `/DATA/AppData/tracemine`)
 
 - **Detener la aplicación:**
   ```bash
-  docker compose down
+  cd /DATA/AppData/tracemine && docker compose down
   ```
 - **Actualizar la aplicación desde GitHub:**
   ```bash
+  cd /DATA/AppData/tracemine
   git pull origin main
   docker compose up --build -d
   ```
 - **Reiniciar la aplicación:**
   ```bash
-  docker compose restart app
+  cd /DATA/AppData/tracemine && docker compose restart app
   ```
