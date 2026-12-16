@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getErpUserFromRequest } from '@/lib/auth';
+import { authorizeAnyErpModule, authorizeErpModule } from '@/lib/auth-rbac';
 import {
   clockOutAttendanceLog,
   createAttendanceLog,
@@ -25,10 +25,10 @@ function sanitizeUnitIds(raw: unknown): number[] {
 }
 
 export async function POST(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador', 'encargado']);
+  const session = await authorizeErpModule(req, 'presencia', 'create');
   if (!session) {
     return NextResponse.json(
-      { error: 'Permisos insuficientes para registrar fichajes desde supervisión.' },
+      { error: 'Tu rol no tiene permiso para registrar fichajes.' },
       { status: 403 },
     );
   }
@@ -90,10 +90,13 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador', 'encargado']);
+  const session = await authorizeAnyErpModule(req, [
+    { moduleId: 'presencia', action: 'modify' },
+    { moduleId: 'administracion', action: 'modify' },
+  ]);
   if (!session) {
     return NextResponse.json(
-      { error: 'Permisos insuficientes para actualizar fichajes desde supervisión.' },
+      { error: 'Tu rol no tiene permiso para modificar fichajes.' },
       { status: 403 },
     );
   }
@@ -160,6 +163,20 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json(updated);
     }
 
+    if (body.action === 'assign_zone') {
+      const work_zone = sanitizeText(body.work_zone, 120);
+      const work_center =
+        body.work_center !== undefined ? sanitizeText(body.work_center, 100) : undefined;
+      if (!work_zone) {
+        return NextResponse.json({ error: 'La zona de trabajo es obligatoria.' }, { status: 400 });
+      }
+      const updated = await updateAttendanceLog(id, {
+        work_zone,
+        ...(work_center ? { work_center } : {}),
+      });
+      return NextResponse.json(updated);
+    }
+
     const clockOut = sanitizeTimeHHMM(body.clock_out, '15:30');
     const breakMinutes = 0;
     const notes = body.notes !== undefined ? sanitizeText(body.notes, 255) : undefined;
@@ -187,10 +204,10 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador']);
+  const session = await authorizeErpModule(req, 'administracion', 'modify');
   if (!session) {
     return NextResponse.json(
-      { error: 'Solo el administrador puede eliminar registros de fichaje.' },
+      { error: 'Permisos insuficientes para eliminar registros de fichaje.' },
       { status: 403 },
     );
   }

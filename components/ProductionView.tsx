@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { BarChart3, Factory, Plus, X } from 'lucide-react';
-import type { ErpSnapshot, ShiftType } from '@/lib/types';
+import { useMemo, useState } from 'react';
+import { BarChart3, Factory, Plus, RotateCcw, Search, X } from 'lucide-react';
+import type { ErpSnapshot, ModulePermissions, ShiftType } from '@/lib/types';
 import { erpFetch } from '@/lib/client-auth';
 import {
   calcProductionTotalCost,
@@ -10,13 +10,24 @@ import {
   formatDateEs,
   formatNumber,
 } from '@/lib/format';
+import { canViewSection } from '@/lib/permissions';
+import { downloadErpPdfReport } from '@/lib/pdf-reports';
+import { CollapsibleSection } from './CollapsibleSection';
+import { MultiSelectFilter } from './MultiSelectFilter';
+import { PdfExportButton } from './PdfExportButton';
+import { WorkZonesRowMatrix } from './ZoneStripMatrix';
+import type { NavTab } from './OverviewView';
 
 export function ProductionView({
   data,
   onRefresh,
+  permissions = { read: true, create: true, modify: true },
+  onNavigate,
 }: {
   data: ErpSnapshot;
   onRefresh: () => Promise<void>;
+  permissions?: ModulePermissions;
+  onNavigate?: (tab: NavTab, subTab?: string) => void;
 }) {
   const [showModal, setShowModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -38,7 +49,75 @@ export function ProductionView({
     notes: '',
   });
 
-  const totals = data.productionLogs.reduce(
+  // Multi-select filter state
+  const [shiftFilter, setShiftFilter] = useState<string[]>([]);
+  const [stockpileFilter, setStockpileFilter] = useState<string[]>([]);
+  const [machineFilter, setMachineFilter] = useState<string[]>([]);
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [search, setSearch] = useState('');
+
+  const machineOptions = useMemo(() => {
+    const unique = Array.from(
+      new Set(data.productionLogs.map((p) => p.primary_machine).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b, 'es'));
+    return unique.map((m) => ({ value: m, label: m }));
+  }, [data.productionLogs]);
+
+  const stockpileOptions = useMemo(
+    () =>
+      data.stockpiles.map((s) => ({
+        value: String(s.id),
+        label: `${s.code} · ${s.material_name}`,
+        sublabel: s.zone_location,
+      })),
+    [data.stockpiles],
+  );
+
+  const filteredProductionLogs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return data.productionLogs.filter((log) => {
+      if (shiftFilter.length > 0 && !shiftFilter.includes(log.shift)) return false;
+      if (stockpileFilter.length > 0 && !stockpileFilter.includes(String(log.stockpile_id))) {
+        return false;
+      }
+      if (machineFilter.length > 0 && !machineFilter.includes(log.primary_machine)) {
+        return false;
+      }
+      if (dateFrom && log.production_date < dateFrom) return false;
+      if (dateTo && log.production_date > dateTo) return false;
+      if (q) {
+        const sp = data.stockpiles.find((s) => s.id === log.stockpile_id);
+        const matches =
+          log.batch_code.toLowerCase().includes(q) ||
+          log.primary_machine.toLowerCase().includes(q) ||
+          log.notes.toLowerCase().includes(q) ||
+          (sp?.code.toLowerCase().includes(q) ?? false) ||
+          (sp?.material_name.toLowerCase().includes(q) ?? false);
+        if (!matches) return false;
+      }
+      return true;
+    });
+  }, [
+    data.productionLogs,
+    data.stockpiles,
+    shiftFilter,
+    stockpileFilter,
+    machineFilter,
+    dateFrom,
+    dateTo,
+    search,
+  ]);
+
+  const hasActiveFilters =
+    shiftFilter.length > 0 ||
+    stockpileFilter.length > 0 ||
+    machineFilter.length > 0 ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo) ||
+    Boolean(search.trim());
+
+  const totals = filteredProductionLogs.reduce(
     (acc, p) => {
       acc.tons += p.tons_produced;
       acc.hours += p.operating_hours;
@@ -98,9 +177,9 @@ export function ProductionView({
     }
   }
 
-  const sortedProductionLogs = [...data.productionLogs].sort((a, b) => {
-    let valA: any = a[sortField];
-    let valB: any = b[sortField];
+  const sortedProductionLogs = [...filteredProductionLogs].sort((a, b) => {
+    let valA: string | number = a[sortField];
+    let valB: string | number = b[sortField];
     if (typeof valA === 'string') {
       valA = valA.toLowerCase();
       valB = (valB as string).toLowerCase();
@@ -110,9 +189,110 @@ export function ProductionView({
     return 0;
   });
 
+  async function handleDownloadProductionPdf() {
+    const selectedSpLabels = stockpileFilter
+      .map((id) => {
+        const sp = data.stockpiles.find((s) => String(s.id) === id);
+        return sp ? `${sp.code} (${sp.material_name})` : id;
+      })
+      .join(', ');
+
+    await downloadErpPdfReport({
+      settings: data.settings,
+      title: 'Histórico de Partes Diarios de Producción y Maquinaria',
+      subtitle: 'Control de lotes producidos, horas de machaqueo, rendimiento y costes imputados',
+      fileName: 'informe_produccion_lotes',
+      orientation: 'landscape',
+      filters: [
+        { label: 'Turnos', value: shiftFilter.join(', ') },
+        { label: 'Acopios', value: selectedSpLabels },
+        { label: 'Equipos / Líneas', value: machineFilter.join(', ') },
+        {
+          label: 'Periodo',
+          value:
+            dateFrom || dateTo
+              ? `${dateFrom ? formatDateEs(dateFrom) : 'Inicio'} a ${dateTo ? formatDateEs(dateTo) : 'Actualidad'}`
+              : '',
+        },
+        { label: 'Búsqueda', value: search.trim() },
+      ],
+      stats: [
+        { label: 'Partes Listados', value: String(sortedProductionLogs.length) },
+        { label: 'Producción Total', value: `${formatNumber(totals.tons, 0)} t` },
+        { label: 'Horas Operación', value: `${formatNumber(totals.hours, 1)} h (${formatNumber(avgProductivity, 1)} t/h)` },
+        { label: 'Coste Total Imputado', value: formatCurrency(grandCost, 0) },
+        { label: 'Coste Medio', value: `${formatCurrency(avgCostPerTon, 2)} / t` },
+      ],
+      columns: [
+        { header: 'Lote', width: 28 },
+        { header: 'Fecha', width: 22 },
+        { header: 'Turno', width: 18 },
+        { header: 'Equipo / Línea' },
+        { header: 'Acopio Destino' },
+        { header: 'Toneladas', align: 'right', width: 24 },
+        { header: 'Horas', align: 'right', width: 18 },
+        { header: 'Rend. (t/h)', align: 'right', width: 22 },
+        { header: 'Coste Total', align: 'right', width: 26 },
+        { header: 'Coste / t', align: 'right', width: 22 },
+      ],
+      rows: sortedProductionLogs.map((log) => {
+        const sp = data.stockpiles.find((s) => s.id === log.stockpile_id);
+        const total = calcProductionTotalCost(log);
+        const unitCost = log.tons_produced > 0 ? total / log.tons_produced : 0;
+        const tph = log.operating_hours > 0 ? log.tons_produced / log.operating_hours : 0;
+        return [
+          log.batch_code,
+          formatDateEs(log.production_date),
+          log.shift,
+          log.primary_machine,
+          sp ? `${sp.code} · ${sp.material_name}` : `#${log.stockpile_id}`,
+          `${formatNumber(log.tons_produced, 0)} t`,
+          `${formatNumber(log.operating_hours, 1)} h`,
+          `${formatNumber(tph, 1)} t/h`,
+          formatCurrency(total, 0),
+          formatCurrency(unitCost, 2),
+        ];
+      }),
+      totalsRow: [
+        `TOTAL (${sortedProductionLogs.length})`,
+        '',
+        '',
+        '',
+        '',
+        `${formatNumber(totals.tons, 0)} t`,
+        `${formatNumber(totals.hours, 1)} h`,
+        `${formatNumber(avgProductivity, 1)} t/h`,
+        formatCurrency(grandCost, 0),
+        formatCurrency(avgCostPerTon, 2),
+      ],
+    });
+  }
+
+  const showZonesMatrix = canViewSection(permissions, 'zonas_matriz');
+  const showKpis = canViewSection(permissions, 'kpis');
+  const showCostStructure = canViewSection(permissions, 'estructura_costes');
+  const showProductionLogs = canViewSection(permissions, 'partes_produccion');
+  const hasAnyVisibleSection =
+    showZonesMatrix || showKpis || showCostStructure || showProductionLogs;
+
   return (
     <div className="space-y-6">
+      {!hasAnyVisibleSection && (
+        <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-slate-500">
+          No hay secciones visibles habilitadas para tu perfil en Maquinaria y Producción.
+        </div>
+      )}
+
+      {/* Primera sección: Matriz de 1 fila con zonas de trabajo en zoom y globos */}
+      {showZonesMatrix && (
+        <WorkZonesRowMatrix
+          data={data}
+          onOpenZoneMap={onNavigate ? () => onNavigate('presencia', 'plano') : undefined}
+        />
+      )}
+
       {/* Top KPI Row */}
+      {showKpis && (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-5">
           <span className="text-xs font-medium text-slate-500">Producción Acumulada</span>
@@ -145,34 +325,33 @@ export function ProductionView({
           <p className="mt-1 text-xs text-slate-500">Actualiza coste medio en acopio</p>
         </div>
       </div>
+      )}
 
       {/* Cost Structure Bar + Action */}
-      {/* Cost Structure Bar + Action */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-white">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <BarChart3 className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <span>Estructura de Costes de Producción</span>
-            </h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Distribución por partida entre voladura, energía, desgaste, personal y mantenimiento
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setErrorMsg('');
-              setShowModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-md transition-colors whitespace-nowrap shrink-0 shadow-xs"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Nuevo Parte de Producción</span>
-          </button>
-        </div>
-
-        <div className="p-5">
+      {showCostStructure && (
+        <CollapsibleSection
+          title="Estructura de Costes de Producción"
+          subtitle="Distribución por partida entre voladura, energía, desgaste, personal y mantenimiento"
+          icon={<BarChart3 className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+          badge={formatCurrency(grandCost, 0)}
+          headerActions={
+            permissions.create ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg('');
+                  setShowModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-md transition-colors whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Nuevo Parte de Producción</span>
+              </button>
+            ) : undefined
+          }
+          defaultOpen={false}
+          contentClassName="p-5"
+        >
           {/* Stacked proportional bar */}
           <div className="h-3.5 w-full bg-slate-100 rounded-sm overflow-hidden flex">
             {costBreakdown.map((item) => {
@@ -204,21 +383,114 @@ export function ProductionView({
               );
             })}
           </div>
-        </div>
-      </section>
+        </CollapsibleSection>
+      )}
 
       {/* Production Logs Table */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex items-center justify-between text-white">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <Factory className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <span>Partes Diarios de Maquinaria y Lotes</span>
-            </h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Haga clic en las cabeceras para ordenar. Filas alternadas con tonos pastel tenues.
-            </p>
+      {showProductionLogs && (
+        <CollapsibleSection
+          title="Partes Diarios de Maquinaria y Lotes"
+          subtitle="Haga clic en las cabeceras para ordenar. Filas alternadas con tonos pastel tenues."
+          icon={<Factory className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+          badge={`${sortedProductionLogs.length} partes`}
+          headerActions={
+            <>
+              <PdfExportButton
+                onExport={handleDownloadProductionPdf}
+                label="Descargar PDF"
+                theme="dark"
+              />
+              {!showCostStructure && permissions.create && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg('');
+                    setShowModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-md transition-colors whitespace-nowrap shrink-0 shadow-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Nuevo Parte de Producción</span>
+                </button>
+              )}
+            </>
+          }
+          defaultOpen={false}
+        >
+
+        {/* Multi-Select Filter Bar */}
+        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center gap-2.5">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search
+              className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar lote, equipo, acopio o notas..."
+              className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600"
+            />
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 flex-[2]">
+            <MultiSelectFilter
+              options={[
+                { value: 'Mañana', label: 'Mañana' },
+                { value: 'Tarde', label: 'Tarde' },
+                { value: 'Noche', label: 'Noche' },
+              ]}
+              selected={shiftFilter}
+              onChange={setShiftFilter}
+              allLabel="Todos los turnos"
+              ariaLabel="Filtrar por turnos"
+            />
+            <MultiSelectFilter
+              options={stockpileOptions}
+              selected={stockpileFilter}
+              onChange={setStockpileFilter}
+              allLabel="Todos los acopios"
+              ariaLabel="Filtrar por acopios"
+            />
+            <MultiSelectFilter
+              options={machineOptions}
+              selected={machineFilter}
+              onChange={setMachineFilter}
+              allLabel="Todos los equipos"
+              ariaLabel="Filtrar por equipos"
+            />
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              aria-label="Desde fecha"
+              className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-md font-mono"
+            />
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              aria-label="Hasta fecha"
+              className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-md font-mono"
+            />
+          </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setShiftFilter([]);
+                setStockpileFilter([]);
+                setMachineFilter([]);
+                setDateFrom('');
+                setDateTo('');
+                setSearch('');
+              }}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 bg-white rounded-md whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Limpiar</span>
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -256,7 +528,14 @@ export function ProductionView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {sortedProductionLogs.map((log) => {
+              {sortedProductionLogs.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-sm text-slate-500">
+                    No existen partes de producción para los filtros seleccionados.
+                  </td>
+                </tr>
+              ) : (
+                sortedProductionLogs.map((log) => {
                 const sp = data.stockpiles.find((s) => s.id === log.stockpile_id);
                 const total = calcProductionTotalCost(log);
                 const unitCost = log.tons_produced > 0 ? total / log.tons_produced : 0;
@@ -298,11 +577,13 @@ export function ProductionView({
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>
-      </section>
+      </CollapsibleSection>
+      )}
 
       {/* Modal: New Production Log */}
       {showModal && (

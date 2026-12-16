@@ -1,6 +1,7 @@
 export type MovementType = 'entrada' | 'salida' | 'ajuste';
 export type ShiftType = 'Mañana' | 'Tarde' | 'Noche';
-export type FleetCategory = 'coche' | 'furgoneta' | 'camion' | 'maquina';
+export type FleetCategory = 'coche' | 'furgoneta' | 'camion' | 'maquina' | 'alquiler' | 'contrata';
+export type ContractBillingUnit = 'dia' | 'semana' | 'mes' | 'hora' | 'total';
 export type FleetStatus = 'operativo' | 'mantenimiento' | 'averia' | 'baja';
 export type FuelType = 'Gasóleo A' | 'Gasóleo B' | 'Eléctrico' | 'Híbrido';
 export type MaintenanceType = 'preventivo' | 'correctivo' | 'averia' | 'revision';
@@ -79,6 +80,15 @@ export interface FleetUnit {
   acquisition_date: string;
   image_url: string;
   daily_notes: string;
+  contract_provider?: string;
+  contract_start_date?: string;
+  contract_end_date?: string;
+  contract_rate_eur?: number;
+  contract_billing_unit?: ContractBillingUnit;
+  includes_driver?: boolean;
+  includes_fuel?: boolean;
+  includes_repairs?: boolean;
+  contract_notes?: string;
   updated_at: string;
 }
 
@@ -175,7 +185,43 @@ export interface AttendanceLog {
   notes: string;
 }
 
-export type AppUserRole = 'administrador' | 'encargado' | 'consulta';
+export type AppUserRole =
+  | 'administrador'
+  | 'gerente'
+  | 'ingeniero_minas'
+  | 'encargado'
+  | 'administrativo'
+  | 'taller'
+  | 'consulta';
+
+export type AppModuleId =
+  | 'resumen'
+  | 'maquinaria'
+  | 'inventario'
+  | 'flota'
+  | 'presencia'
+  | 'administracion';
+
+export type ModulePermissionAction = 'read' | 'create' | 'modify';
+
+export type ModuleSectionMap = Record<string, boolean>;
+
+export interface ModulePermissions {
+  read: boolean;
+  create: boolean;
+  modify: boolean;
+  sections?: ModuleSectionMap;
+}
+
+export type ModulePermissionsMap = Record<AppModuleId, ModulePermissions>;
+
+export type RolePermissionsMap = Record<AppUserRole, ModulePermissionsMap>;
+
+/**
+ * Optional per-user access overrides keyed by String(userId).
+ * When present for a user, overrides their role's module & section visibility/permissions.
+ */
+export type UserPermissionsOverridesMap = Record<string, ModulePermissionsMap>;
 
 export interface AppUser {
   id: number;
@@ -190,9 +236,56 @@ export interface AppUser {
 
 export type SmtpEncryption = 'tls' | 'ssl' | 'none';
 
+export interface MapPoint {
+  x: number;
+  y: number;
+}
+
+export interface WorkZonePerimeter {
+  id: string;
+  zone_name: string;
+  color: string;
+  points: MapPoint[];
+  notes?: string;
+}
+
+export interface WorkerMapPin {
+  worker_id: number;
+  work_date: string;
+  zone_id?: string;
+  zone_name?: string;
+  x: number;
+  y: number;
+  note?: string;
+}
+
+export interface WorkCenterMapConfig {
+  work_center: string;
+  photo_url: string;
+  zones: WorkZonePerimeter[];
+  worker_pins: WorkerMapPin[];
+  updated_at?: string;
+}
+
+export interface StockpileMapPolygon {
+  id: string;
+  stockpile_id: number;
+  color: string;
+  points: MapPoint[];
+  notes?: string;
+}
+
+export interface StockpileZoneMapConfig {
+  stockpile_zone: string;
+  photo_url: string;
+  polygons: StockpileMapPolygon[];
+  updated_at?: string;
+}
+
 export interface ErpSettings {
   general: {
     company_name: string;
+    company_logo_url?: string;
     quarry_cif: string;
     address: string;
     phone: string;
@@ -202,6 +295,7 @@ export interface ErpSettings {
     work_zones: string[];
     worker_roles: WorkerRoleConfig[];
     worker_labores: string[];
+    work_center_maps?: WorkCenterMapConfig[];
   };
   app_config: {
     app_name: string;
@@ -229,6 +323,8 @@ export interface ErpSettings {
     default_capacity_tons: number;
     require_reference_doc: boolean;
     material_categories: string[];
+    stockpile_zones: string[];
+    stockpile_zone_maps?: StockpileZoneMapConfig[];
   };
   machinery: {
     target_cost_per_ton_eur: number;
@@ -249,6 +345,8 @@ export interface ErpSettings {
     allow_worker_manual_hours: boolean;
     require_zone_and_equipment: boolean;
   };
+  role_permissions?: RolePermissionsMap;
+  user_permissions?: UserPermissionsOverridesMap;
 }
 
 export interface AuthUserSession {

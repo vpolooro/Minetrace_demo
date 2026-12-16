@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ContractBillingUnit,
   ErpSnapshot,
   FleetStatus,
   FleetUnit,
@@ -19,6 +20,7 @@ import type {
 import { erpFetch } from '@/lib/client-auth';
 import {
   CATEGORY_LABELS,
+  CONTRACT_BILLING_LABELS,
   formatCurrency,
   formatDateEs,
   formatNumber,
@@ -37,15 +39,19 @@ export function FleetUnitDrawer({
   data,
   onClose,
   onRefresh,
+  canModify = true,
 }: {
   unit: FleetUnit;
   data: ErpSnapshot;
   onClose: () => void;
   onRefresh: () => Promise<void>;
+  canModify?: boolean;
 }) {
   const [tab, setTab] = useState<DrawerTab>('diario');
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
+
+  const isContractUnit = unit.category === 'alquiler' || unit.category === 'contrata';
 
   const [dailyForm, setDailyForm] = useState({
     assigned_driver: unit.assigned_driver,
@@ -55,6 +61,16 @@ export function FleetUnitDrawer({
     current_hours: String(unit.current_hours),
     daily_notes: unit.daily_notes,
     image_url: unit.image_url,
+    contract_provider: unit.contract_provider ?? '',
+    contract_start_date: unit.contract_start_date ?? '',
+    contract_end_date: unit.contract_end_date ?? '',
+    contract_rate_eur: String(unit.contract_rate_eur ?? ''),
+    contract_billing_unit: (unit.contract_billing_unit ??
+      (unit.category === 'contrata' ? 'hora' : 'mes')) as ContractBillingUnit,
+    includes_driver: Boolean(unit.includes_driver),
+    includes_fuel: Boolean(unit.includes_fuel),
+    includes_repairs: Boolean(unit.includes_repairs),
+    contract_notes: unit.contract_notes ?? '',
   });
 
   const unitMaint = data.maintenanceTasks.filter((t) => t.unit_id === unit.id);
@@ -118,6 +134,21 @@ export function FleetUnitDrawer({
           current_hours: Number(dailyForm.current_hours),
           daily_notes: dailyForm.daily_notes,
           image_url: dailyForm.image_url,
+          ...(isContractUnit
+            ? {
+                contract_provider: dailyForm.contract_provider,
+                contract_start_date: dailyForm.contract_start_date,
+                contract_end_date: dailyForm.contract_end_date,
+                contract_rate_eur: Number(dailyForm.contract_rate_eur) || 0,
+                contract_billing_unit: dailyForm.contract_billing_unit,
+                includes_driver:
+                  unit.category === 'contrata' ? dailyForm.includes_driver : false,
+                includes_fuel:
+                  unit.category === 'contrata' ? dailyForm.includes_fuel : false,
+                includes_repairs: dailyForm.includes_repairs,
+                contract_notes: dailyForm.contract_notes,
+              }
+            : {}),
         }),
       });
       if (!res.ok) throw new Error('Error al guardar cambios');
@@ -209,6 +240,67 @@ export function FleetUnitDrawer({
             </div>
           </div>
         </div>
+
+        {isContractUnit && (
+          <div
+            className={`px-6 py-3 border-b text-xs flex flex-wrap items-center justify-between gap-2 ${
+              unit.category === 'alquiler'
+                ? 'bg-sky-50 border-sky-200 text-sky-950'
+                : 'bg-violet-50 border-violet-200 text-violet-950'
+            }`}
+          >
+            <div className="space-y-0.5">
+              <div className="font-semibold">
+                {unit.category === 'alquiler' ? 'Alquiler' : 'Contrata'}:{' '}
+                {unit.contract_provider || 'Proveedor sin especificar'}
+                {unit.contract_rate_eur && unit.contract_rate_eur > 0
+                  ? ` · ${formatCurrency(unit.contract_rate_eur, 0)} ${CONTRACT_BILLING_LABELS[unit.contract_billing_unit ?? 'mes']}`
+                  : ''}
+              </div>
+              <div className="font-mono text-[11px] opacity-80">
+                Período: {formatDateEs(unit.contract_start_date)} → {formatDateEs(unit.contract_end_date)}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-medium">
+              {unit.category === 'contrata' && (
+                <>
+                  <span
+                    className={`px-2 py-0.5 rounded ${
+                      unit.includes_driver
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-white/80 text-slate-600 border border-slate-200'
+                    }`}
+                  >
+                    Conductor: {unit.includes_driver ? 'Incluido' : 'No incluido'}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded ${
+                      unit.includes_fuel
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-white/80 text-slate-600 border border-slate-200'
+                    }`}
+                  >
+                    Combustible: {unit.includes_fuel ? 'Incluido' : 'Aparte'}
+                  </span>
+                </>
+              )}
+              {unit.category === 'alquiler' && (
+                <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800">
+                  Solo vehículo (sin conductor ni combustible)
+                </span>
+              )}
+              <span
+                className={`px-2 py-0.5 rounded ${
+                  unit.includes_repairs
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-white/80 text-slate-600 border border-slate-200'
+                }`}
+              >
+                Reparaciones: {unit.includes_repairs ? 'Incluidas' : 'Aparte'}
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Sub-Navigation Tabs */}
         <div className="px-6 pt-3 border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
@@ -347,6 +439,165 @@ export function FleetUnitDrawer({
                 </div>
               </div>
 
+              {isContractUnit && (
+                <div className="p-4 rounded-lg border border-amber-200 bg-amber-50/50 space-y-3">
+                  <h4 className="text-xs font-bold uppercase tracking-wide text-slate-900">
+                    {unit.category === 'alquiler'
+                      ? 'Condiciones del Contrato de Alquiler'
+                      : 'Condiciones del Contrato de Contrata'}
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        {unit.category === 'alquiler'
+                          ? 'Empresa Arrendadora'
+                          : 'Empresa de Contrata'}
+                      </label>
+                      <input
+                        value={dailyForm.contract_provider}
+                        onChange={(e) =>
+                          setDailyForm({ ...dailyForm, contract_provider: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Inicio Período
+                      </label>
+                      <input
+                        type="date"
+                        value={dailyForm.contract_start_date}
+                        onChange={(e) =>
+                          setDailyForm({ ...dailyForm, contract_start_date: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Fin Período
+                      </label>
+                      <input
+                        type="date"
+                        value={dailyForm.contract_end_date}
+                        onChange={(e) =>
+                          setDailyForm({ ...dailyForm, contract_end_date: e.target.value })
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono bg-white"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Precio (€)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={dailyForm.contract_rate_eur}
+                          onChange={(e) =>
+                            setDailyForm({ ...dailyForm, contract_rate_eur: e.target.value })
+                          }
+                          className="w-full px-2.5 py-2 text-sm border border-slate-200 rounded-md font-mono bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Unidad
+                        </label>
+                        <select
+                          value={dailyForm.contract_billing_unit}
+                          onChange={(e) =>
+                            setDailyForm({
+                              ...dailyForm,
+                              contract_billing_unit: e.target.value as ContractBillingUnit,
+                            })
+                          }
+                          className="w-full px-2 py-2 text-sm border border-slate-200 rounded-md bg-white"
+                        >
+                          <option value="hora">€/hora</option>
+                          <option value="dia">€/día</option>
+                          <option value="semana">€/semana</option>
+                          <option value="mes">€/mes</option>
+                          <option value="total">€ total</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="block text-xs font-medium text-slate-700 mb-1.5">
+                      {unit.category === 'alquiler'
+                        ? 'Cobertura del alquiler (solo vehículo y reparaciones; conductor y combustible no incluidos):'
+                        : 'Coberturas incluidas en el precio del contrato:'}
+                    </span>
+                    <div
+                      className={`grid grid-cols-1 gap-2 ${
+                        unit.category === 'contrata' ? 'sm:grid-cols-3' : 'sm:grid-cols-1'
+                      }`}
+                    >
+                      {unit.category === 'contrata' && (
+                        <>
+                          <label className="flex items-center gap-2 p-2.5 rounded-md border border-slate-200 bg-white cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={dailyForm.includes_driver}
+                              onChange={(e) =>
+                                setDailyForm({ ...dailyForm, includes_driver: e.target.checked })
+                              }
+                              className="h-4 w-4 accent-amber-600 rounded"
+                            />
+                            <span className="text-xs font-medium text-slate-800">
+                              Conductor incluido
+                            </span>
+                          </label>
+                          <label className="flex items-center gap-2 p-2.5 rounded-md border border-slate-200 bg-white cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={dailyForm.includes_fuel}
+                              onChange={(e) =>
+                                setDailyForm({ ...dailyForm, includes_fuel: e.target.checked })
+                              }
+                              className="h-4 w-4 accent-amber-600 rounded"
+                            />
+                            <span className="text-xs font-medium text-slate-800">
+                              Combustible incluido
+                            </span>
+                          </label>
+                        </>
+                      )}
+                      <label className="flex items-center gap-2 p-2.5 rounded-md border border-slate-200 bg-white cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={dailyForm.includes_repairs}
+                          onChange={(e) =>
+                            setDailyForm({ ...dailyForm, includes_repairs: e.target.checked })
+                          }
+                          className="h-4 w-4 accent-amber-600 rounded"
+                        />
+                        <span className="text-xs font-medium text-slate-800">
+                          Reparaciones incluidas en el precio
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Cláusulas / Observaciones del Contrato
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={dailyForm.contract_notes}
+                      onChange={(e) =>
+                        setDailyForm({ ...dailyForm, contract_notes: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Notas de Control Diario / Chequeo Pre-Turno
@@ -361,16 +612,22 @@ export function FleetUnitDrawer({
                 />
               </div>
 
-              <div className="flex justify-end pt-2">
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 disabled:opacity-60 shadow-xs"
-                >
-                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{saving ? 'Guardando...' : 'Guardar Ficha Diaria'}</span>
-                </button>
-              </div>
+              {canModify ? (
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 disabled:opacity-60 shadow-xs"
+                  >
+                    <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{saving ? 'Guardando...' : 'Guardar Ficha Diaria'}</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="p-2.5 text-xs text-slate-600 bg-slate-100 border border-slate-200 rounded-md">
+                  Tu rol actual tiene acceso de solo lectura en el apartado de Flota.
+                </div>
+              )}
             </form>
           )}
 

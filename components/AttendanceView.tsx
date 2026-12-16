@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,26 +10,43 @@ import {
   ExternalLink,
   LogIn,
   LogOut,
+  Map as MapIcon,
   MapPin,
   Plus,
+  RotateCcw,
   Truck,
   UserCheck,
   X,
 } from 'lucide-react';
+import { WorkCenterMapBoard } from './WorkCenterMapBoard';
+import { WorkZonesRowMatrix } from './ZoneStripMatrix';
 import type {
   AttendanceLog,
   AttendanceStatus,
   ErpSnapshot,
   FleetUnit,
+  ModulePermissions,
   WorkerRole,
 } from '@/lib/types';
 import { erpFetch } from '@/lib/client-auth';
+import { canViewSection } from '@/lib/permissions';
 import {
   formatDateEs,
   formatNumber,
   getConfiguredWorkerRoles,
   getWorkerRoleLabel,
 } from '@/lib/format';
+import { downloadErpPdfReport } from '@/lib/pdf-reports';
+import { CollapsibleSection } from './CollapsibleSection';
+import { MultiSelectFilter } from './MultiSelectFilter';
+import { PdfExportButton } from './PdfExportButton';
+
+const ATTENDANCE_STATUS_TEXT: Record<AttendanceStatus, string> = {
+  en_jornada: 'En jornada',
+  completado: 'Completado',
+  incidencia: 'Incidencia',
+  ausencia: 'Ausencia',
+};
 
 const ZONE_SUGGESTIONS = [
   'Frente Calizo Nivel 1',
@@ -102,14 +119,24 @@ function AttendanceStatusText({ status }: { status: AttendanceStatus }) {
 export function AttendanceView({
   data,
   onRefresh,
+  permissions = { read: true, create: true, modify: true },
+  initialSubTab = 'fichajes',
 }: {
   data: ErpSnapshot;
   onRefresh: () => Promise<void>;
+  permissions?: ModulePermissions;
+  initialSubTab?: 'fichajes' | 'plano';
 }) {
-  const [roleFilter, setRoleFilter] = useState<'todos' | WorkerRole>('todos');
-  const [centerFilter, setCenterFilter] = useState<string>('todos');
-  const [zoneFilter, setZoneFilter] = useState<string>('todos');
-  const [workerFilter, setWorkerFilter] = useState<'todos' | number>('todos');
+  const [activeSubTab, setActiveSubTab] = useState<'fichajes' | 'plano'>(initialSubTab);
+  const [selectedMapFocus, setSelectedMapFocus] = useState<{
+    zoneId: string;
+    workCenter: string;
+  } | null>(null);
+  const [roleFilter, setRoleFilter] = useState<string[]>([]);
+  const [centerFilter, setCenterFilter] = useState<string[]>([]);
+  const [zoneFilter, setZoneFilter] = useState<string[]>([]);
+  const [workerFilter, setWorkerFilter] = useState<string[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string[]>([]);
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
 
@@ -220,18 +247,53 @@ export function AttendanceView({
     }
   }
 
-  // Filtered logs
+  const roleOptions = useMemo(
+    () => configuredRoles.map((r) => ({ value: r.code, label: r.label })),
+    [configuredRoles],
+  );
+
+  const centerOptions = useMemo(
+    () => workCenters.map((c) => ({ value: c, label: c })),
+    [workCenters],
+  );
+
+  const zoneOptions = useMemo(
+    () => workZones.map((z) => ({ value: z, label: z })),
+    [workZones],
+  );
+
+  const workerOptions = useMemo(
+    () =>
+      data.workers.map((w) => ({
+        value: String(w.id),
+        label: `${w.employee_code} · ${w.full_name}`,
+        sublabel: w.work_center,
+      })),
+    [data.workers],
+  );
+
+  // Filtered logs (all filters support multi-selection)
   const filteredLogs = data.attendanceLogs.filter((log) => {
     const worker = data.workers.find((w) => w.id === log.worker_id);
-    const effectiveRole = log.role_performed || worker?.role_type;
-    if (roleFilter !== 'todos' && effectiveRole !== roleFilter) return false;
-    if (centerFilter !== 'todos' && log.work_center !== centerFilter) return false;
-    if (zoneFilter !== 'todos' && log.work_zone !== zoneFilter) return false;
-    if (workerFilter !== 'todos' && log.worker_id !== workerFilter) return false;
+    const effectiveRole = log.role_performed || worker?.role_type || '';
+    if (roleFilter.length > 0 && !roleFilter.includes(effectiveRole)) return false;
+    if (centerFilter.length > 0 && !centerFilter.includes(log.work_center)) return false;
+    if (zoneFilter.length > 0 && !zoneFilter.includes(log.work_zone)) return false;
+    if (workerFilter.length > 0 && !workerFilter.includes(String(log.worker_id))) return false;
+    if (statusFilter.length > 0 && !statusFilter.includes(log.status)) return false;
     if (dateFrom && log.work_date < dateFrom) return false;
     if (dateTo && log.work_date > dateTo) return false;
     return true;
   });
+
+  const hasActiveFilters =
+    roleFilter.length > 0 ||
+    centerFilter.length > 0 ||
+    zoneFilter.length > 0 ||
+    workerFilter.length > 0 ||
+    statusFilter.length > 0 ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo);
 
   const activeShifts = data.attendanceLogs.filter((l) => l.status === 'en_jornada');
   const totalWorkedHours = filteredLogs.reduce((acc, l) => acc + l.worked_hours, 0);
@@ -240,13 +302,19 @@ export function AttendanceView({
 
   const workerSummaries = data.workers
     .filter((w) => {
-      if (workerFilter !== 'todos' && w.id !== workerFilter) return false;
+      if (workerFilter.length > 0 && !workerFilter.includes(String(w.id))) return false;
       const hasFilteredLog = filteredLogs.some((l) => l.worker_id === w.id);
-      if (roleFilter !== 'todos' && w.role_type !== roleFilter && !hasFilteredLog) {
+      if (roleFilter.length > 0 && !roleFilter.includes(w.role_type) && !hasFilteredLog) {
         return false;
       }
-      if (centerFilter !== 'todos') {
-        return w.work_center === centerFilter || hasFilteredLog;
+      if (centerFilter.length > 0 && !centerFilter.includes(w.work_center) && !hasFilteredLog) {
+        return false;
+      }
+      if (zoneFilter.length > 0 && !hasFilteredLog) {
+        return false;
+      }
+      if (statusFilter.length > 0 && !hasFilteredLog) {
+        return false;
       }
       return true;
     })
@@ -276,6 +344,141 @@ export function AttendanceView({
         extraRoles,
       };
     });
+
+  function buildActiveAttendanceFiltersForPdf() {
+    const roleLabels = roleFilter
+      .map((code) => getWorkerRoleLabel(code, configuredRoles))
+      .join(', ');
+    const workerLabels = workerFilter
+      .map((id) => {
+        const w = data.workers.find((x) => String(x.id) === id);
+        return w ? `${w.employee_code} (${w.full_name})` : id;
+      })
+      .join(', ');
+    const statusLabels = statusFilter
+      .map((s) => ATTENDANCE_STATUS_TEXT[s as AttendanceStatus] ?? s)
+      .join(', ');
+
+    return [
+      { label: 'Puestos', value: roleLabels },
+      { label: 'Centros', value: centerFilter.join(', ') },
+      { label: 'Zonas', value: zoneFilter.join(', ') },
+      { label: 'Trabajadores', value: workerLabels },
+      { label: 'Estados', value: statusLabels },
+      {
+        label: 'Periodo',
+        value:
+          dateFrom || dateTo
+            ? `${dateFrom ? formatDateEs(dateFrom) : 'Inicio'} a ${dateTo ? formatDateEs(dateTo) : 'Actualidad'}`
+            : '',
+      },
+    ];
+  }
+
+  async function handleDownloadHoursSummaryPdf() {
+    const sumShifts = workerSummaries.reduce((a, r) => a + r.shiftsCount, 0);
+    const sumHours = workerSummaries.reduce((a, r) => a + r.hours, 0);
+    const sumOvertime = workerSummaries.reduce((a, r) => a + r.overtime, 0);
+
+    await downloadErpPdfReport({
+      settings: data.settings,
+      title: 'Cómputo de Horas por Trabajador y Centro',
+      subtitle: 'Resumen de jornadas registradas, horas trabajadas, horas extra y media diaria',
+      fileName: 'informe_computo_horas_trabajadores',
+      orientation: 'landscape',
+      filters: buildActiveAttendanceFiltersForPdf(),
+      stats: [
+        { label: 'Trabajadores', value: String(workerSummaries.length) },
+        { label: 'Total Fichajes', value: String(sumShifts) },
+        { label: 'Horas Trabajadas', value: `${formatNumber(sumHours, 2)} h` },
+        { label: 'Horas Extra', value: `+${formatNumber(sumOvertime, 2)} h` },
+      ],
+      columns: [
+        { header: 'Código · Trabajador' },
+        { header: 'Puesto Principal', width: 34 },
+        { header: 'Centro de Trabajo' },
+        { header: 'Última Zona', width: 34 },
+        { header: 'Horario Pactado', width: 30 },
+        { header: 'Fichajes', align: 'right', width: 18 },
+        { header: 'Horas Trab.', align: 'right', width: 24 },
+        { header: 'Horas Extra', align: 'right', width: 24 },
+        { header: 'Media / Día', align: 'right', width: 22 },
+      ],
+      rows: workerSummaries.map((row) => [
+        `${row.worker.employee_code} · ${row.worker.full_name}`,
+        getWorkerRoleLabel(row.worker.role_type, configuredRoles),
+        row.worker.work_center,
+        row.lastZone,
+        row.worker.scheduled_shift,
+        String(row.shiftsCount),
+        `${formatNumber(row.hours, 2)} h`,
+        `+${formatNumber(row.overtime, 2)} h`,
+        row.completedCount > 0 ? `${formatNumber(row.avgHours, 2)} h` : '—',
+      ]),
+      totalsRow: [
+        `TOTAL (${workerSummaries.length})`,
+        '',
+        '',
+        '',
+        '',
+        String(sumShifts),
+        `${formatNumber(sumHours, 2)} h`,
+        `+${formatNumber(sumOvertime, 2)} h`,
+        '',
+      ],
+    });
+  }
+
+  async function handleDownloadAttendanceLogsPdf() {
+    await downloadErpPdfReport({
+      settings: data.settings,
+      title: 'Histórico Detallado de Fichajes, Zonas y Equipos',
+      subtitle: 'Registro pormenorizado de jornadas, puestos desempeñados, maquinaria usada y horas',
+      fileName: 'informe_historico_fichajes',
+      orientation: 'landscape',
+      filters: buildActiveAttendanceFiltersForPdf(),
+      stats: [
+        { label: 'Registros', value: String(filteredLogs.length) },
+        { label: 'Jornadas Cerradas', value: String(completedCount) },
+        { label: 'Horas Trabajadas', value: `${formatNumber(totalWorkedHours, 2)} h` },
+        { label: 'Horas Extra', value: `+${formatNumber(totalOvertimeHours, 2)} h` },
+      ],
+      columns: [
+        { header: 'Fecha', width: 22 },
+        { header: 'Trabajador' },
+        { header: 'Puesto', width: 30 },
+        { header: 'Centro · Zona' },
+        { header: 'Maquinaria / Vehículo' },
+        { header: 'Horario', align: 'right', width: 26 },
+        { header: 'Horas', align: 'right', width: 22 },
+        { header: 'Estado', width: 22 },
+      ],
+      rows: filteredLogs.map((log) => {
+        const w = data.workers.find((x) => x.id === log.worker_id);
+        const eq = formatEquipmentDisplay(log, data.fleetUnits);
+        return [
+          formatDateEs(log.work_date),
+          w ? `${w.employee_code} · ${w.full_name}` : `#${log.worker_id}`,
+          getWorkerRoleLabel(log.role_performed || w?.role_type || 'planta', configuredRoles),
+          `${log.work_center}${log.work_zone ? ` · ${log.work_zone}` : ''}`,
+          eq,
+          `${log.clock_in} - ${log.clock_out || 'Abierto'}`,
+          `${formatNumber(log.worked_hours, 2)} h${log.overtime_hours > 0 ? ` (+${formatNumber(log.overtime_hours, 1)})` : ''}`,
+          ATTENDANCE_STATUS_TEXT[log.status],
+        ];
+      }),
+      totalsRow: [
+        `TOTAL (${filteredLogs.length})`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        `${formatNumber(totalWorkedHours, 2)} h (+${formatNumber(totalOvertimeHours, 2)})`,
+        '',
+      ],
+    });
+  }
 
   async function handleQuickClockIn(e: React.FormEvent) {
     e.preventDefault();
@@ -413,10 +616,126 @@ export function AttendanceView({
     }
   }
 
+  const totalDrawnZones = (data.settings?.general?.work_center_maps ?? []).reduce(
+    (sum, m) => sum + (m.zones?.length ?? 0),
+    0,
+  );
+
+  const showZonesMatrix = canViewSection(permissions, 'zonas_matriz');
+  const showPlanoZonas = canViewSection(permissions, 'plano_zonas');
+  const showPortalBanner = canViewSection(permissions, 'portal_trabajadores');
+  const showKpis = canViewSection(permissions, 'kpis');
+  const showTerminal = canViewSection(permissions, 'terminal_fichaje');
+  const showHoursSummary = canViewSection(permissions, 'computo_horas');
+  const showDetailedLogs = canViewSection(permissions, 'registro_fichajes');
+
+  const hasFichajesTabContent =
+    showZonesMatrix ||
+    showPortalBanner ||
+    showKpis ||
+    showTerminal ||
+    showHoursSummary ||
+    showDetailedLogs;
+  const hasAnyVisibleSection = hasFichajesTabContent || showPlanoZonas;
+
+  const effectiveSubTab: 'fichajes' | 'plano' =
+    activeSubTab === 'plano' && showPlanoZonas
+      ? 'plano'
+      : hasFichajesTabContent
+        ? 'fichajes'
+        : 'plano';
+
   return (
     <div className="space-y-6">
-      {/* Worker Portal Callout Banner */}
-      <section className="bg-slate-900 text-white rounded-lg p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {!hasAnyVisibleSection && (
+        <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-slate-500">
+          No hay secciones visibles habilitadas para tu perfil en Control de Presencia.
+        </div>
+      )}
+
+      {/* Primera sección: Matriz de 1 fila con zonas de trabajo en zoom y globos */}
+      {effectiveSubTab === 'fichajes' && showZonesMatrix && (
+        <WorkZonesRowMatrix
+          data={data}
+          onOpenZoneMap={
+            showPlanoZonas
+              ? (zoneId, workCenter) => {
+                  setSelectedMapFocus({ zoneId, workCenter });
+                  setActiveSubTab('plano');
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {/* Sub-tab Switcher: Fichajes vs Plano de Zonas y Globos */}
+      {hasAnyVisibleSection && (
+      <div className="bg-slate-900 border-l-4 border-amber-500 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-white">
+            Control de Presencia y Ubicación en Centro de Trabajo
+          </h2>
+          <p className="text-xs text-slate-300 mt-0.5">
+            Alterne entre el registro de fichajes y el plano fotográfico con perímetros de zonas y globos de personal
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-1.5 bg-slate-800 p-1 rounded-md border border-slate-700 self-start sm:self-auto">
+          {hasFichajesTabContent && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('fichajes')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                effectiveSubTab === 'fichajes'
+                  ? 'bg-amber-400 text-slate-950 font-bold shadow-xs'
+                  : 'text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <ClipboardClock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Fichajes y Jornadas</span>
+            </button>
+          )}
+          {showPlanoZonas && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('plano')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                effectiveSubTab === 'plano'
+                  ? 'bg-amber-400 text-slate-950 font-bold shadow-xs'
+                  : 'text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Plano de Zonas y Globos</span>
+              {totalDrawnZones > 0 && (
+                <span
+                  className={`ml-0.5 px-1.5 py-0 rounded font-mono text-[10px] ${
+                    effectiveSubTab === 'plano'
+                      ? 'bg-slate-950/15 text-slate-950'
+                      : 'bg-slate-700 text-amber-300'
+                  }`}
+                >
+                  {totalDrawnZones}
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+      )}
+
+      {!hasAnyVisibleSection ? null : effectiveSubTab === 'plano' ? (
+        <WorkCenterMapBoard
+          data={data}
+          onRefresh={onRefresh}
+          canEditZones={false}
+          canEditPins={permissions.modify || permissions.create}
+          initialFocusZone={selectedMapFocus}
+        />
+      ) : (
+        <>
+          {/* Worker Portal Callout Banner */}
+          {showPortalBanner && (
+          <section className="bg-slate-900 text-white rounded-lg p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <div className="p-2 bg-amber-600 rounded-md shrink-0">
             <ClipboardClock className="h-5 w-5 text-white" aria-hidden="true" />
@@ -438,8 +757,10 @@ export function AttendanceView({
           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
       </section>
+      )}
 
       {/* KPI Strip — 4 columns */}
+      {showKpis && (
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-5">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
@@ -491,37 +812,36 @@ export function AttendanceView({
           </p>
         </div>
       </section>
+      )}
 
       {/* Quick Clock-In & Active Shifts Panel */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden space-y-5">
-        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
-          <div>
-            <h2 className="text-base font-semibold text-white flex items-center gap-2">
-              <Clock className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <span>Terminal de Fichaje en Supervisión</span>
-            </h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Registre entradas rápidas con puesto, zona y maquinaria o vehículos asignados
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMsg('');
-                setShowLogModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-400 text-slate-950 rounded-md hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0 shadow-xs"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Registrar Jornada</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="px-5 pb-5 space-y-5">
+      {showTerminal && (
+        <CollapsibleSection
+          title="Terminal de Fichaje en Supervisión"
+          subtitle="Registre entradas rápidas con puesto, zona y maquinaria o vehículos asignados"
+          icon={<Clock className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+          badge={`${activeShifts.length} en jornada`}
+          headerActions={
+            permissions.create ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg('');
+                  setShowLogModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-400 text-slate-950 rounded-md hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Registrar Jornada</span>
+              </button>
+            ) : undefined
+          }
+          defaultOpen={false}
+          contentClassName="px-5 py-5 space-y-5"
+        >
 
         {/* Clock-in form */}
+        {permissions.create && (
         <form
           onSubmit={handleQuickClockIn}
           className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-3 border-t border-slate-100"
@@ -622,6 +942,7 @@ export function AttendanceView({
             ))}
           </datalist>
         </form>
+        )}
 
         {/* Currently clocked-in personnel */}
         {activeShifts.length > 0 && (
@@ -656,134 +977,146 @@ export function AttendanceView({
                         Entrada {shift.clock_in} · {shift.work_center}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setErrorMsg('');
-                        setClockOutTime('15:30');
-                        setClockOutBreak('30');
-                        setClockOutNotes(shift.notes);
-                        setClockOutTarget({
-                          id: shift.id,
-                          workerName: w?.full_name ?? `#${shift.worker_id}`,
-                          clockIn: shift.clock_in,
-                        });
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-600 text-white rounded-md hover:bg-red-700 whitespace-nowrap shrink-0 shadow-xs"
-                    >
-                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Fichar Salida</span>
-                    </button>
+                    {permissions.modify && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setErrorMsg('');
+                          setClockOutTime('15:30');
+                          setClockOutBreak('30');
+                          setClockOutNotes(shift.notes);
+                          setClockOutTarget({
+                            id: shift.id,
+                            workerName: w?.full_name ?? `#${shift.worker_id}`,
+                            clockIn: shift.clock_in,
+                          });
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-600 text-white rounded-md hover:bg-red-700 whitespace-nowrap shrink-0 shadow-xs"
+                      >
+                        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Fichar Salida</span>
+                      </button>
+                    )}
                   </div>
                 );
               })}
             </div>
           </div>
         )}
-        </div>
-      </section>
+        </CollapsibleSection>
+      )}
 
-      {/* Filters Bar for Worker, Center & Zone Query */}
-      <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md overflow-x-auto self-start">
-            {[
-              { id: 'todos', label: 'Todos' },
-              ...configuredRoles.map((r) => ({ id: r.code, label: r.label })),
-            ].map((item) => (
+      {/* Multi-Select Filters Bar for Worker, Role, Center, Zone & Status */}
+      {(showHoursSummary || showDetailedLogs) && (
+        <CollapsibleSection
+          title="Filtros Múltiples de Consulta e Informes PDF"
+          subtitle="Filtre simultáneamente por puestos, centros, zonas, trabajadores, estados y rango de fechas"
+          icon={<MapPin className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+          badge={hasActiveFilters ? 'Filtros activos' : 'Sin filtros'}
+          headerActions={
+            hasActiveFilters ? (
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setRoleFilter(item.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                  roleFilter === item.id
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                onClick={() => {
+                  setRoleFilter([]);
+                  setCenterFilter([]);
+                  setZoneFilter([]);
+                  setWorkerFilter([]);
+                  setStatusFilter([]);
+                  setDateFrom('');
+                  setDateTo('');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-md whitespace-nowrap"
               >
-                {item.label}
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Limpiar filtros</span>
               </button>
-            ))}
-          </div>
+            ) : undefined
+          }
+          defaultOpen={false}
+          contentClassName="p-4"
+        >
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 flex-1">
-            <select
-              value={centerFilter}
-              onChange={(e) => setCenterFilter(e.target.value)}
-              className="px-3 py-2 text-xs border border-slate-200 rounded-md bg-white"
-              aria-label="Filtrar por centro"
-            >
-              <option value="todos">Todos los centros</option>
-              {workCenters.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
+          <MultiSelectFilter
+            options={roleOptions}
+            selected={roleFilter}
+            onChange={setRoleFilter}
+            allLabel="Todos los puestos"
+            ariaLabel="Filtrar por puestos"
+          />
 
-            <select
-              value={zoneFilter}
-              onChange={(e) => setZoneFilter(e.target.value)}
-              className="px-3 py-2 text-xs border border-slate-200 rounded-md bg-white"
-              aria-label="Filtrar por zona trabajada"
-            >
-              <option value="todos">Todas las zonas</option>
-              {workZones.map((z) => (
-                <option key={z} value={z}>
-                  {z}
-                </option>
-              ))}
-            </select>
+          <MultiSelectFilter
+            options={centerOptions}
+            selected={centerFilter}
+            onChange={setCenterFilter}
+            allLabel="Todos los centros"
+            ariaLabel="Filtrar por centros"
+          />
 
-            <select
-              value={workerFilter}
-              onChange={(e) =>
-                setWorkerFilter(
-                  e.target.value === 'todos' ? 'todos' : Number(e.target.value),
-                )
-              }
-              className="px-3 py-2 text-xs border border-slate-200 rounded-md bg-white"
-              aria-label="Filtrar por trabajador"
-            >
-              <option value="todos">Todos los trabajadores</option>
-              {data.workers.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.employee_code} · {w.full_name}
-                </option>
-              ))}
-            </select>
+          <MultiSelectFilter
+            options={zoneOptions}
+            selected={zoneFilter}
+            onChange={setZoneFilter}
+            allLabel="Todas las zonas"
+            ariaLabel="Filtrar por zonas trabajadas"
+          />
 
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              aria-label="Desde fecha"
-              className="px-3 py-2 text-xs border border-slate-200 rounded-md font-mono"
-            />
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              aria-label="Hasta fecha"
-              className="px-3 py-2 text-xs border border-slate-200 rounded-md font-mono"
-            />
-          </div>
+          <MultiSelectFilter
+            options={workerOptions}
+            selected={workerFilter}
+            onChange={setWorkerFilter}
+            allLabel="Todos los trabajadores"
+            ariaLabel="Filtrar por trabajadores"
+          />
+
+          <MultiSelectFilter
+            options={[
+              { value: 'en_jornada', label: 'En jornada' },
+              { value: 'completado', label: 'Completado' },
+              { value: 'incidencia', label: 'Incidencia' },
+              { value: 'ausencia', label: 'Ausencia' },
+            ]}
+            selected={statusFilter}
+            onChange={setStatusFilter}
+            allLabel="Todos los estados"
+            ariaLabel="Filtrar por estado de jornada"
+          />
+
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            aria-label="Desde fecha"
+            className="px-2.5 py-2 text-xs border border-slate-200 rounded-md font-mono"
+          />
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            aria-label="Hasta fecha"
+            className="px-2.5 py-2 text-xs border border-slate-200 rounded-md font-mono"
+          />
         </div>
-      </section>
+        </CollapsibleSection>
+      )}
 
       {/* Aggregated Hours Summary by Worker & Center */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex items-center justify-between text-white">
-          <div>
-            <h2 className="text-base font-semibold text-white flex items-center gap-2">
-              <UserCheck className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <span>Cómputo de Horas por Trabajador y Centro</span>
-            </h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Resumen de jornadas, zonas asignadas, horas trabajadas y horas extra
-            </p>
-          </div>
-        </div>
+      {showHoursSummary && (
+        <CollapsibleSection
+          title="Cómputo de Horas por Trabajador y Centro"
+          subtitle="Resumen de jornadas, zonas asignadas, horas trabajadas y horas extra"
+          icon={<UserCheck className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+          badge={`${workerSummaries.length} trabajadores`}
+          headerActions={
+            <PdfExportButton
+              onExport={handleDownloadHoursSummaryPdf}
+              label="Descargar PDF"
+              theme="dark"
+            />
+          }
+          defaultOpen={false}
+        >
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -805,11 +1138,14 @@ export function AttendanceView({
                   <td className="py-2.5 px-4">
                     <button
                       type="button"
-                      onClick={() =>
-                        setWorkerFilter(
-                          workerFilter === row.worker.id ? 'todos' : row.worker.id,
-                        )
-                      }
+                      onClick={() => {
+                        const idStr = String(row.worker.id);
+                        setWorkerFilter((prev) =>
+                          prev.includes(idStr)
+                            ? prev.filter((x) => x !== idStr)
+                            : [...prev, idStr],
+                        );
+                      }}
                       className="text-left hover:text-amber-700"
                     >
                       <span className="font-mono text-xs font-semibold text-slate-700">
@@ -861,19 +1197,25 @@ export function AttendanceView({
             </tbody>
           </table>
         </div>
-      </section>
+      </CollapsibleSection>
+      )}
 
       {/* Detailed Attendance Logs Table */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 text-white">
-          <h2 className="text-base font-semibold text-white flex items-center gap-2">
-            <ClipboardClock className="h-5 w-5 text-amber-400" aria-hidden="true" />
-            <span>Registro Detallado de Fichajes, Zonas y Equipos Utilizados</span>
-          </h2>
-          <p className="text-xs text-slate-300 mt-0.5">
-            Puesto desempeñado, zona de trabajo, maquinaria o vehículos usados y horas computadas
-          </p>
-        </div>
+      {showDetailedLogs && (
+        <CollapsibleSection
+          title="Registro Detallado de Fichajes, Zonas y Equipos Utilizados"
+          subtitle="Puesto desempeñado, zona de trabajo, maquinaria o vehículos usados y horas computadas"
+          icon={<ClipboardClock className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+          badge={`${filteredLogs.length} registros`}
+          headerActions={
+            <PdfExportButton
+              onExport={handleDownloadAttendanceLogsPdf}
+              label="Descargar PDF"
+              theme="dark"
+            />
+          }
+          defaultOpen={false}
+        >
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -968,7 +1310,7 @@ export function AttendanceView({
                       <td className="py-2.5 px-4">
                         <div className="flex items-center justify-between gap-2">
                           <AttendanceStatusText status={log.status} />
-                          {log.status === 'en_jornada' && (
+                          {permissions.modify && log.status === 'en_jornada' && (
                             <button
                               type="button"
                               onClick={() => {
@@ -996,7 +1338,8 @@ export function AttendanceView({
             </tbody>
           </table>
         </div>
-      </section>
+      </CollapsibleSection>
+      )}
 
       {/* Modal: Clock-Out Shift */}
       {clockOutTarget && (
@@ -1343,6 +1686,8 @@ export function AttendanceView({
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

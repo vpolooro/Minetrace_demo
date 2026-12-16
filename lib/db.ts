@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import { hashSecret, verifySecret } from './auth';
+import { DEFAULT_APP_LOGO_URL, DEFAULT_APP_NAME } from './brand';
+import { sanitizeRolePermissions, sanitizeUserPermissions } from './permissions';
 import { createInitialSeedData, DEFAULT_ERP_SETTINGS } from './seed-data';
 import { computeWorkedHours } from './validation';
 import type {
@@ -18,8 +20,11 @@ import type {
   ProductionLog,
   StockMovement,
   Stockpile,
+  StockpileZoneMapConfig,
+  WorkCenterMapConfig,
   Worker,
   WorkerDirectoryItem,
+  WorkerMapPin,
   WorkerPortalData,
   WorkerRoleConfig,
 } from './types';
@@ -131,10 +136,20 @@ async function recomputeSameDayOvertimeMariaDb(
 
 function mergeSettings(raw: Partial<ErpSettings> | undefined): ErpSettings {
   const rawRoles = raw?.general?.worker_roles;
-  const workerRoles =
+  const baseWorkerRoles =
     Array.isArray(rawRoles) && rawRoles.length > 0
-      ? rawRoles
-      : DEFAULT_ERP_SETTINGS.general.worker_roles;
+      ? [...rawRoles]
+      : [...DEFAULT_ERP_SETTINGS.general.worker_roles];
+
+  // Ensure new default technical/management worker roles are present on older persisted stores
+  const requiredNewRoleCodes = ['gerente_cantera', 'ingeniero_minas'];
+  for (const code of requiredNewRoleCodes) {
+    if (!baseWorkerRoles.some((r) => r.code === code)) {
+      const def = DEFAULT_ERP_SETTINGS.general.worker_roles.find((r) => r.code === code);
+      if (def) baseWorkerRoles.push({ ...def });
+    }
+  }
+  const workerRoles = baseWorkerRoles;
 
   const rawLabores = raw?.general?.worker_labores;
   const workerLabores =
@@ -142,16 +157,41 @@ function mergeSettings(raw: Partial<ErpSettings> | undefined): ErpSettings {
       ? rawLabores
       : DEFAULT_ERP_SETTINGS.general.worker_labores;
 
+  const rawMaps = raw?.general?.work_center_maps;
+  const workCenterMaps =
+    Array.isArray(rawMaps) && rawMaps.length > 0
+      ? rawMaps
+      : DEFAULT_ERP_SETTINGS.general.work_center_maps ?? [];
+
+  const rawStockpileZones = raw?.inventory?.stockpile_zones;
+  const stockpileZones =
+    Array.isArray(rawStockpileZones) && rawStockpileZones.length > 0
+      ? rawStockpileZones
+      : DEFAULT_ERP_SETTINGS.inventory.stockpile_zones;
+
+  const rawStockpileMaps = raw?.inventory?.stockpile_zone_maps;
+  const stockpileZoneMaps =
+    Array.isArray(rawStockpileMaps) && rawStockpileMaps.length > 0
+      ? rawStockpileMaps
+      : DEFAULT_ERP_SETTINGS.inventory.stockpile_zone_maps ?? [];
+
   return {
     general: {
       ...DEFAULT_ERP_SETTINGS.general,
       ...(raw?.general ?? {}),
       worker_roles: workerRoles,
       worker_labores: workerLabores,
+      work_center_maps: workCenterMaps,
     },
     app_config: {
       ...DEFAULT_ERP_SETTINGS.app_config,
       ...(raw?.app_config ?? {}),
+      app_name:
+        !raw?.app_config?.app_name ||
+        raw.app_config.app_name.trim() === 'CanteraGestión'
+          ? DEFAULT_APP_NAME
+          : raw.app_config.app_name,
+      logo_url: raw?.app_config?.logo_url?.trim() || DEFAULT_APP_LOGO_URL,
       sql: {
         ...DEFAULT_ERP_SETTINGS.app_config.sql,
         ...(raw?.app_config?.sql ?? {}),
@@ -164,16 +204,22 @@ function mergeSettings(raw: Partial<ErpSettings> | undefined): ErpSettings {
     inventory: {
       ...DEFAULT_ERP_SETTINGS.inventory,
       ...(raw?.inventory ?? {}),
+      stockpile_zones: stockpileZones,
+      stockpile_zone_maps: stockpileZoneMaps,
     },
     machinery: { ...DEFAULT_ERP_SETTINGS.machinery, ...(raw?.machinery ?? {}) },
     fleet: { ...DEFAULT_ERP_SETTINGS.fleet, ...(raw?.fleet ?? {}) },
     presence: { ...DEFAULT_ERP_SETTINGS.presence, ...(raw?.presence ?? {}) },
+    role_permissions: sanitizeRolePermissions(raw?.role_permissions),
+    user_permissions: sanitizeUserPermissions(raw?.user_permissions, raw?.role_permissions),
   };
 }
 
 function redactSettingsForWorker(settings: ErpSettings): ErpSettings {
   return {
     ...settings,
+    role_permissions: undefined,
+    user_permissions: undefined,
     app_config: {
       app_name: settings.app_config.app_name,
       logo_url: settings.app_config.logo_url,
@@ -346,8 +392,8 @@ export async function getAuthBootstrapStatus(): Promise<{
       hasAdminConfigured: envPasscodeActive || hasAdminInDb,
       envPasscodeActive,
       companyName: store.settings.general.company_name,
-      appName: store.settings.app_config.app_name || 'CanteraGestión',
-      appLogoUrl: store.settings.app_config.logo_url || '',
+      appName: store.settings.app_config.app_name || DEFAULT_APP_NAME,
+      appLogoUrl: store.settings.app_config.logo_url || DEFAULT_APP_LOGO_URL,
     };
   }
 
@@ -357,7 +403,7 @@ export async function getAuthBootstrapStatus(): Promise<{
   );
   let companyName = DEFAULT_ERP_SETTINGS.general.company_name;
   let appName = DEFAULT_ERP_SETTINGS.app_config.app_name;
-  let appLogoUrl = '';
+  let appLogoUrl = DEFAULT_APP_LOGO_URL;
   try {
     const [settingsRows] = await pool.execute<RowDataPacket[]>(
       'SELECT settings_json FROM erp_settings WHERE id = 1',
@@ -365,8 +411,8 @@ export async function getAuthBootstrapStatus(): Promise<{
     if (settingsRows.length > 0) {
       const parsed = mergeSettings(JSON.parse(String(settingsRows[0].settings_json)));
       companyName = parsed.general.company_name;
-      appName = parsed.app_config.app_name || 'CanteraGestión';
-      appLogoUrl = parsed.app_config.logo_url || '';
+      appName = parsed.app_config.app_name || DEFAULT_APP_NAME;
+      appLogoUrl = parsed.app_config.logo_url || DEFAULT_APP_LOGO_URL;
     }
   } catch {
     // fallback to default branding
@@ -522,8 +568,8 @@ export async function getPublicWorkerDirectory(): Promise<{
     return {
       storageEngine: 'local-preview',
       companyName: store.settings.general.company_name,
-      appName: store.settings.app_config.app_name || 'CanteraGestión',
-      appLogoUrl: store.settings.app_config.logo_url || '',
+      appName: store.settings.app_config.app_name || DEFAULT_APP_NAME,
+      appLogoUrl: store.settings.app_config.logo_url || DEFAULT_APP_LOGO_URL,
       workerRoles: store.settings.general.worker_roles,
       workers: store.workers
         .filter((w) => w.active)
@@ -545,7 +591,7 @@ export async function getPublicWorkerDirectory(): Promise<{
   );
   let companyName = DEFAULT_ERP_SETTINGS.general.company_name;
   let appName = DEFAULT_ERP_SETTINGS.app_config.app_name;
-  let appLogoUrl = '';
+  let appLogoUrl = DEFAULT_APP_LOGO_URL;
   let workerRoles = DEFAULT_ERP_SETTINGS.general.worker_roles;
   try {
     const [settingsRows] = await pool.execute<RowDataPacket[]>(
@@ -554,8 +600,8 @@ export async function getPublicWorkerDirectory(): Promise<{
     if (settingsRows.length > 0) {
       const parsed = mergeSettings(JSON.parse(String(settingsRows[0].settings_json)));
       companyName = parsed.general.company_name;
-      appName = parsed.app_config.app_name || 'CanteraGestión';
-      appLogoUrl = parsed.app_config.logo_url || '';
+      appName = parsed.app_config.app_name || DEFAULT_APP_NAME;
+      appLogoUrl = parsed.app_config.logo_url || DEFAULT_APP_LOGO_URL;
       workerRoles = parsed.general.worker_roles;
     }
   } catch {
@@ -913,6 +959,29 @@ export async function getErpSnapshot(includeUsers = false): Promise<ErpSnapshot>
         acquisition_date: String(r.acquisition_date),
         image_url: String(r.image_url || ''),
         daily_notes: String(r.daily_notes || ''),
+        contract_provider: r.contract_provider ? String(r.contract_provider) : undefined,
+        contract_start_date: r.contract_start_date ? String(r.contract_start_date).slice(0, 10) : undefined,
+        contract_end_date: r.contract_end_date ? String(r.contract_end_date).slice(0, 10) : undefined,
+        contract_rate_eur:
+          r.contract_rate_eur !== undefined && r.contract_rate_eur !== null
+            ? toNum(r.contract_rate_eur)
+            : undefined,
+        contract_billing_unit: r.contract_billing_unit
+          ? (r.contract_billing_unit as FleetUnit['contract_billing_unit'])
+          : undefined,
+        includes_driver:
+          r.includes_driver !== undefined && r.includes_driver !== null
+            ? Boolean(r.includes_driver)
+            : undefined,
+        includes_fuel:
+          r.includes_fuel !== undefined && r.includes_fuel !== null
+            ? Boolean(r.includes_fuel)
+            : undefined,
+        includes_repairs:
+          r.includes_repairs !== undefined && r.includes_repairs !== null
+            ? Boolean(r.includes_repairs)
+            : undefined,
+        contract_notes: r.contract_notes ? String(r.contract_notes) : undefined,
         updated_at: String(r.updated_at || ''),
       })),
       maintenanceTasks: maintRows.map((r) => ({
@@ -1163,6 +1232,111 @@ export async function updateErpSettings(nextSettings: ErpSettings): Promise<ErpS
     [JSON.stringify(clean)],
   );
   return clean;
+}
+
+export async function getErpSettings(): Promise<ErpSettings> {
+  if (!isMariaDbConfigured()) {
+    const store = await readLocalStore();
+    return mergeSettings(store.settings);
+  }
+  const pool = getPool();
+  try {
+    const [rows] = await pool.execute<RowDataPacket[]>(
+      'SELECT settings_json FROM erp_settings WHERE id = 1',
+    );
+    if (rows.length > 0) {
+      return mergeSettings(JSON.parse(String(rows[0].settings_json)));
+    }
+  } catch {
+    // fallback default
+  }
+  return mergeSettings(undefined);
+}
+
+export async function saveWorkCenterMap(
+  config: WorkCenterMapConfig,
+): Promise<WorkCenterMapConfig[]> {
+  const current = await getErpSettings();
+  const existing = current.general.work_center_maps ?? [];
+  const nextEntry: WorkCenterMapConfig = {
+    ...config,
+    updated_at: new Date().toISOString(),
+  };
+  const idx = existing.findIndex((m) => m.work_center === config.work_center);
+  const nextMaps =
+    idx >= 0
+      ? existing.map((m, i) => (i === idx ? nextEntry : m))
+      : [...existing, nextEntry];
+
+  const updated = await updateErpSettings({
+    ...current,
+    general: {
+      ...current.general,
+      work_center_maps: nextMaps,
+    },
+  });
+  return updated.general.work_center_maps ?? nextMaps;
+}
+
+export async function saveWorkCenterWorkerPins(
+  workCenter: string,
+  workerPins: WorkerMapPin[],
+): Promise<WorkCenterMapConfig[]> {
+  const current = await getErpSettings();
+  const existing = current.general.work_center_maps ?? [];
+  const idx = existing.findIndex((m) => m.work_center === workCenter);
+  const base: WorkCenterMapConfig =
+    idx >= 0
+      ? existing[idx]
+      : {
+          work_center: workCenter,
+          photo_url: '',
+          zones: [],
+          worker_pins: [],
+        };
+  const nextEntry: WorkCenterMapConfig = {
+    ...base,
+    worker_pins: workerPins,
+    updated_at: new Date().toISOString(),
+  };
+  const nextMaps =
+    idx >= 0
+      ? existing.map((m, i) => (i === idx ? nextEntry : m))
+      : [...existing, nextEntry];
+
+  const updated = await updateErpSettings({
+    ...current,
+    general: {
+      ...current.general,
+      work_center_maps: nextMaps,
+    },
+  });
+  return updated.general.work_center_maps ?? nextMaps;
+}
+
+export async function saveStockpileZoneMap(
+  config: StockpileZoneMapConfig,
+): Promise<StockpileZoneMapConfig[]> {
+  const current = await getErpSettings();
+  const existing = current.inventory.stockpile_zone_maps ?? [];
+  const nextEntry: StockpileZoneMapConfig = {
+    ...config,
+    updated_at: new Date().toISOString(),
+  };
+  const idx = existing.findIndex((m) => m.stockpile_zone === config.stockpile_zone);
+  const nextMaps =
+    idx >= 0
+      ? existing.map((m, i) => (i === idx ? nextEntry : m))
+      : [...existing, nextEntry];
+
+  const updated = await updateErpSettings({
+    ...current,
+    inventory: {
+      ...current.inventory,
+      stockpile_zone_maps: nextMaps,
+    },
+  });
+  return updated.inventory.stockpile_zone_maps ?? nextMaps;
 }
 
 export function getServerConnectionStatus(): {
@@ -1513,10 +1687,15 @@ export async function createProductionLog(
 export async function createFleetUnit(
   input: Omit<FleetUnit, 'id' | 'updated_at'>,
 ): Promise<FleetUnit> {
+  const normalizedInput: Omit<FleetUnit, 'id' | 'updated_at'> =
+    input.category === 'alquiler'
+      ? { ...input, includes_driver: false, includes_fuel: false }
+      : input;
+
   if (!isMariaDbConfigured()) {
     const store = await readLocalStore();
     const record: FleetUnit = {
-      ...input,
+      ...normalizedInput,
       id: nextId(store.fleetUnits),
       updated_at: new Date().toISOString(),
     };
@@ -1527,27 +1706,42 @@ export async function createFleetUnit(
 
   const pool = getPool();
   const [res] = await pool.execute<ResultSetHeader>(
-    `INSERT INTO fleet_units (internal_code, category, brand_model, license_plate, vin_chassis, year, assigned_driver, quarry_zone, status, current_km, current_hours, fuel_type, acquisition_date, image_url, daily_notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO fleet_units (
+      internal_code, category, brand_model, license_plate, vin_chassis, year,
+      assigned_driver, quarry_zone, status, current_km, current_hours, fuel_type,
+      acquisition_date, image_url, daily_notes,
+      contract_provider, contract_start_date, contract_end_date, contract_rate_eur,
+      contract_billing_unit, includes_driver, includes_fuel, includes_repairs, contract_notes
+    )
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      input.internal_code,
-      input.category,
-      input.brand_model,
-      input.license_plate,
-      input.vin_chassis,
-      input.year,
-      input.assigned_driver,
-      input.quarry_zone,
-      input.status,
-      input.current_km,
-      input.current_hours,
-      input.fuel_type,
-      input.acquisition_date,
-      input.image_url,
-      input.daily_notes,
+      normalizedInput.internal_code,
+      normalizedInput.category,
+      normalizedInput.brand_model,
+      normalizedInput.license_plate,
+      normalizedInput.vin_chassis,
+      normalizedInput.year,
+      normalizedInput.assigned_driver,
+      normalizedInput.quarry_zone,
+      normalizedInput.status,
+      normalizedInput.current_km,
+      normalizedInput.current_hours,
+      normalizedInput.fuel_type,
+      normalizedInput.acquisition_date,
+      normalizedInput.image_url,
+      normalizedInput.daily_notes,
+      normalizedInput.contract_provider || null,
+      normalizedInput.contract_start_date || null,
+      normalizedInput.contract_end_date || null,
+      normalizedInput.contract_rate_eur ?? 0,
+      normalizedInput.contract_billing_unit || 'mes',
+      normalizedInput.includes_driver ? 1 : 0,
+      normalizedInput.includes_fuel ? 1 : 0,
+      normalizedInput.includes_repairs ? 1 : 0,
+      normalizedInput.contract_notes || null,
     ],
   );
-  return { ...input, id: res.insertId, updated_at: new Date().toISOString() };
+  return { ...normalizedInput, id: res.insertId, updated_at: new Date().toISOString() };
 }
 
 export async function updateFleetUnit(
@@ -1558,9 +1752,13 @@ export async function updateFleetUnit(
     const store = await readLocalStore();
     const idx = store.fleetUnits.findIndex((u) => u.id === id);
     if (idx === -1) throw new Error('Unidad de flota no encontrada');
+    const nextCategory = patch.category ?? store.fleetUnits[idx].category;
     const updated: FleetUnit = {
       ...store.fleetUnits[idx],
       ...patch,
+      ...(nextCategory === 'alquiler'
+        ? { includes_driver: false, includes_fuel: false }
+        : {}),
       updated_at: new Date().toISOString(),
     };
     store.fleetUnits[idx] = updated;
@@ -1588,11 +1786,63 @@ export async function updateFleetUnit(
     acquisition_date: patch.acquisition_date ?? String(current.acquisition_date),
     image_url: patch.image_url ?? String(current.image_url || ''),
     daily_notes: patch.daily_notes ?? String(current.daily_notes || ''),
+    contract_provider:
+      patch.contract_provider !== undefined
+        ? patch.contract_provider
+        : current.contract_provider
+          ? String(current.contract_provider)
+          : '',
+    contract_start_date:
+      patch.contract_start_date !== undefined
+        ? patch.contract_start_date
+        : current.contract_start_date
+          ? String(current.contract_start_date).slice(0, 10)
+          : '',
+    contract_end_date:
+      patch.contract_end_date !== undefined
+        ? patch.contract_end_date
+        : current.contract_end_date
+          ? String(current.contract_end_date).slice(0, 10)
+          : '',
+    contract_rate_eur:
+      patch.contract_rate_eur !== undefined
+        ? patch.contract_rate_eur
+        : toNum(current.contract_rate_eur),
+    contract_billing_unit:
+      patch.contract_billing_unit !== undefined
+        ? patch.contract_billing_unit
+        : (current.contract_billing_unit || 'mes'),
+    includes_driver:
+      (patch.category ?? current.category) === 'alquiler'
+        ? false
+        : patch.includes_driver !== undefined
+          ? patch.includes_driver
+          : Boolean(current.includes_driver),
+    includes_fuel:
+      (patch.category ?? current.category) === 'alquiler'
+        ? false
+        : patch.includes_fuel !== undefined
+          ? patch.includes_fuel
+          : Boolean(current.includes_fuel),
+    includes_repairs:
+      patch.includes_repairs !== undefined
+        ? patch.includes_repairs
+        : Boolean(current.includes_repairs),
+    contract_notes:
+      patch.contract_notes !== undefined
+        ? patch.contract_notes
+        : current.contract_notes
+          ? String(current.contract_notes)
+          : '',
   };
 
   await pool.execute(
     `UPDATE fleet_units
-     SET internal_code=?, category=?, brand_model=?, license_plate=?, vin_chassis=?, year=?, assigned_driver=?, quarry_zone=?, status=?, current_km=?, current_hours=?, fuel_type=?, acquisition_date=?, image_url=?, daily_notes=?
+     SET internal_code=?, category=?, brand_model=?, license_plate=?, vin_chassis=?, year=?,
+         assigned_driver=?, quarry_zone=?, status=?, current_km=?, current_hours=?, fuel_type=?,
+         acquisition_date=?, image_url=?, daily_notes=?,
+         contract_provider=?, contract_start_date=?, contract_end_date=?, contract_rate_eur=?,
+         contract_billing_unit=?, includes_driver=?, includes_fuel=?, includes_repairs=?, contract_notes=?
      WHERE id=?`,
     [
       merged.internal_code,
@@ -1610,6 +1860,15 @@ export async function updateFleetUnit(
       merged.acquisition_date,
       merged.image_url,
       merged.daily_notes,
+      merged.contract_provider || null,
+      merged.contract_start_date || null,
+      merged.contract_end_date || null,
+      merged.contract_rate_eur ?? 0,
+      merged.contract_billing_unit || 'mes',
+      merged.includes_driver ? 1 : 0,
+      merged.includes_fuel ? 1 : 0,
+      merged.includes_repairs ? 1 : 0,
+      merged.contract_notes || null,
       id,
     ],
   );

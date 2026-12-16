@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getErpUserFromRequest } from '@/lib/auth';
 import { createAppUser, updateAppUser } from '@/lib/db';
+import { APP_USER_ROLE_CODES } from '@/lib/permissions';
 import { assertValidEnum, sanitizeInt, sanitizeText } from '@/lib/validation';
 
 export async function POST(req: NextRequest) {
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
       email,
       role: assertValidEnum(
         body.role,
-        ['administrador', 'encargado', 'consulta'],
+        APP_USER_ROLE_CODES,
         'consulta',
       ),
       password,
@@ -73,7 +74,7 @@ export async function PATCH(req: NextRequest) {
         body.role !== undefined
           ? assertValidEnum(
               body.role,
-              ['administrador', 'encargado', 'consulta'] as const,
+              APP_USER_ROLE_CODES,
               'consulta',
             )
           : undefined,

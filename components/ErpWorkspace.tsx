@@ -17,9 +17,14 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import type { AuthUserSession, ErpSnapshot, FleetUnit } from '@/lib/types';
+import type { AppModuleId, AuthUserSession, ErpSnapshot, FleetUnit } from '@/lib/types';
 import { erpFetch } from '@/lib/client-auth';
 import { getDeadlineSeverity } from '@/lib/format';
+import {
+  getAppUserRoleLabel,
+  getModulePermissions,
+  hasModulePermission,
+} from '@/lib/permissions';
 import { OverviewView, type NavTab } from './OverviewView';
 import { ProductionView } from './ProductionView';
 import { InventoryView } from './InventoryView';
@@ -27,6 +32,7 @@ import { FleetHub, type FleetSubTab } from './FleetHub';
 import { AttendanceView } from './AttendanceView';
 import { AdminView } from './AdminView';
 import { FleetUnitDrawer } from './FleetUnitDrawer';
+import { BrandLogo, BrandWordmark } from './BrandMark';
 
 const BASE_NAV_ITEMS: {
   id: NavTab;
@@ -74,12 +80,6 @@ const BASE_NAV_ITEMS: {
   },
 ];
 
-const ROLE_DISPLAY: Record<AuthUserSession['role'], string> = {
-  administrador: 'Administrador',
-  encargado: 'Encargado',
-  consulta: 'Consulta (Lectura)',
-};
-
 export function ErpWorkspace({
   initialSnapshot,
   currentUser,
@@ -90,15 +90,82 @@ export function ErpWorkspace({
   onLogout: () => void;
 }) {
   const [data, setData] = useState<ErpSnapshot>(initialSnapshot);
-  const [activeTab, setActiveTab] = useState<NavTab>('resumen');
+  const rolePermissions = data.settings.role_permissions;
+  const userPermissions = data.settings.user_permissions;
+
+  const navItems = BASE_NAV_ITEMS.filter((item) =>
+    hasModulePermission(
+      currentUser.role,
+      item.id as AppModuleId,
+      'read',
+      rolePermissions,
+      userPermissions,
+      currentUser.userId,
+    ),
+  );
+
+  const [activeTab, setActiveTab] = useState<NavTab>(
+    () => (navItems[0]?.id as NavTab) ?? 'resumen',
+  );
   const [fleetSubTab, setFleetSubTab] = useState<FleetSubTab>('unidades');
+  const [attendanceSubTab, setAttendanceSubTab] = useState<'fichajes' | 'plano'>('fichajes');
   const [selectedUnitId, setSelectedUnitId] = useState<number | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
 
-  const navItems = BASE_NAV_ITEMS.filter(
-    (item) => !item.adminOnly || currentUser.role === 'administrador',
+  const effectiveTab: NavTab = navItems.some((n) => n.id === activeTab)
+    ? activeTab
+    : (navItems[0]?.id ?? 'resumen');
+
+  const activeModulePerms = getModulePermissions(
+    currentUser.role,
+    effectiveTab as AppModuleId,
+    rolePermissions,
+    userPermissions,
+    currentUser.userId,
+  );
+  const resumenPerms = getModulePermissions(
+    currentUser.role,
+    'resumen',
+    rolePermissions,
+    userPermissions,
+    currentUser.userId,
+  );
+  const prodPerms = getModulePermissions(
+    currentUser.role,
+    'maquinaria',
+    rolePermissions,
+    userPermissions,
+    currentUser.userId,
+  );
+  const invPerms = getModulePermissions(
+    currentUser.role,
+    'inventario',
+    rolePermissions,
+    userPermissions,
+    currentUser.userId,
+  );
+  const fleetPerms = getModulePermissions(
+    currentUser.role,
+    'flota',
+    rolePermissions,
+    userPermissions,
+    currentUser.userId,
+  );
+  const presencePerms = getModulePermissions(
+    currentUser.role,
+    'presencia',
+    rolePermissions,
+    userPermissions,
+    currentUser.userId,
+  );
+  const adminPerms = getModulePermissions(
+    currentUser.role,
+    'administracion',
+    rolePermissions,
+    userPermissions,
+    currentUser.userId,
   );
 
   async function refreshSnapshot() {
@@ -129,20 +196,35 @@ export function ErpWorkspace({
     data.stockpiles.filter((s) => s.current_tons <= s.min_alert_tons).length +
     data.complianceDeadlines.filter((d) => getDeadlineSeverity(d).level !== 'vigente').length;
 
-  const activeNavMeta = navItems.find((n) => n.id === activeTab) ?? navItems[0];
+  const activeNavMeta =
+    navItems.find((n) => n.id === effectiveTab) ?? navItems[0] ?? BASE_NAV_ITEMS[0];
 
   function handleSelectUnit(unit: FleetUnit) {
     setSelectedUnitId(unit.id);
   }
 
   function handleNavigate(tab: NavTab, subTab?: string) {
-    if (tab === 'administracion' && currentUser.role !== 'administrador') return;
+    if (
+      !hasModulePermission(
+        currentUser.role,
+        tab as AppModuleId,
+        'read',
+        rolePermissions,
+        userPermissions,
+        currentUser.userId,
+      )
+    ) {
+      return;
+    }
     setActiveTab(tab);
     if (
       tab === 'flota' &&
       (subTab === 'unidades' || subTab === 'mantenimiento' || subTab === 'consumos')
     ) {
       setFleetSubTab(subTab);
+    }
+    if (tab === 'presencia') {
+      setAttendanceSubTab(subTab === 'plano' ? 'plano' : 'fichajes');
     }
     setMobileNavOpen(false);
   }
@@ -164,22 +246,24 @@ export function ErpWorkspace({
         }`}
       >
         <div className="overflow-y-auto">
-          {/* Brand Zone: Company Logo + Company Name */}
+          {/* Brand Zone: MINETRACE Logo + Two-Tone Wordmark + Company Subtitle */}
           <div className="h-16 px-4 border-b border-slate-800 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              {data.settings.app_config?.logo_url && (
-                <img
-                  src={data.settings.app_config.logo_url}
-                  alt={data.settings.general.company_name}
-                  referrerPolicy="no-referrer"
-                  className="h-8 max-w-[72px] object-contain shrink-0"
-                />
-              )}
-              <span className="font-display text-sm font-bold tracking-tight text-white truncate">
-                {data.settings.general.company_name ||
-                  data.settings.app_config?.app_name ||
-                  'CanteraGestión'}
-              </span>
+              <BrandLogo
+                src={data.settings.app_config?.logo_url}
+                alt={data.settings.app_config?.app_name || 'MINETRACE'}
+                className="h-9 w-auto max-w-[60px] object-contain shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-base leading-tight truncate">
+                  <BrandWordmark name={data.settings.app_config?.app_name} theme="dark" />
+                </div>
+                {data.settings.general.company_name && (
+                  <div className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
+                    {data.settings.general.company_name}
+                  </div>
+                )}
+              </div>
             </div>
             <button
               type="button"
@@ -252,7 +336,7 @@ export function ErpWorkspace({
           <div className="pb-2 border-b border-slate-800">
             <div className="font-medium text-slate-100 truncate">{currentUser.fullName}</div>
             <div className="text-[11px] text-amber-400 truncate">
-              {ROLE_DISPLAY[currentUser.role]} · @{currentUser.username}
+              {getAppUserRoleLabel(currentUser.role)} · @{currentUser.username}
             </div>
           </div>
 
@@ -304,21 +388,26 @@ export function ErpWorkspace({
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2.5 text-sm min-w-0">
-              {data.settings.app_config?.logo_url && (
-                <img
-                  src={data.settings.app_config.logo_url}
-                  alt={data.settings.general.company_name}
-                  referrerPolicy="no-referrer"
-                  className="h-7 max-w-[90px] object-contain shrink-0"
-                />
-              )}
-              <span className="font-display font-bold text-slate-900 truncate">
+              <BrandLogo
+                src={data.settings.app_config?.logo_url}
+                alt={data.settings.app_config?.app_name || 'MINETRACE'}
+                className="h-8 w-auto max-w-[54px] object-contain shrink-0"
+              />
+              <BrandWordmark
+                name={data.settings.app_config?.app_name}
+                theme="light"
+                className="text-base shrink-0"
+              />
+              <span className="text-slate-300 hidden md:inline shrink-0" aria-hidden="true">
+                /
+              </span>
+              <span className="font-medium text-slate-700 hidden md:inline truncate">
                 {data.settings.general.company_name}
               </span>
               <span className="text-slate-300 hidden sm:inline shrink-0" aria-hidden="true">
                 /
               </span>
-              <h1 className="font-medium text-slate-600 hidden sm:inline truncate">
+              <h1 className="font-medium text-slate-500 hidden sm:inline truncate">
                 {activeNavMeta.label}
               </h1>
             </div>
@@ -342,9 +431,9 @@ export function ErpWorkspace({
 
         {/* Main Viewport */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-5 max-w-[1800px] w-full mx-auto">
-          {currentUser.role === 'consulta' && (
+          {!activeModulePerms.create && !activeModulePerms.modify && effectiveTab !== 'resumen' && (
             <div className="mb-4 p-3 text-xs text-slate-700 bg-slate-100 border border-slate-200 rounded-md">
-              Sesión en <strong>modo consulta (solo lectura)</strong>. Las modificaciones están deshabilitadas para este rol.
+              Tu perfil (<strong>{getAppUserRoleLabel(currentUser.role)}</strong>) tiene permiso de <strong>solo lectura</strong> en <strong>{activeNavMeta.label}</strong>. Las opciones de creación y modificación están ocultas para este apartado.
             </div>
           )}
 
@@ -361,44 +450,78 @@ export function ErpWorkspace({
             </div>
           )}
 
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            >
-              {activeTab === 'resumen' && (
-                <OverviewView
-                  data={data}
-                  onNavigate={handleNavigate}
-                  onSelectUnit={handleSelectUnit}
-                />
-              )}
-              {activeTab === 'maquinaria' && (
-                <ProductionView data={data} onRefresh={refreshSnapshot} />
-              )}
-              {activeTab === 'inventario' && (
-                <InventoryView data={data} onRefresh={refreshSnapshot} />
-              )}
-              {activeTab === 'flota' && (
-                <FleetHub
-                  data={data}
-                  subTab={fleetSubTab}
-                  onSubTabChange={setFleetSubTab}
-                  onSelectUnit={handleSelectUnit}
-                  onRefresh={refreshSnapshot}
-                />
-              )}
-              {activeTab === 'presencia' && (
-                <AttendanceView data={data} onRefresh={refreshSnapshot} />
-              )}
-              {activeTab === 'administracion' && currentUser.role === 'administrador' && (
-                <AdminView data={data} onRefresh={refreshSnapshot} />
-              )}
-            </motion.div>
-          </AnimatePresence>
+          {navItems.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-lg p-10 text-center space-y-2">
+              <Shield className="h-8 w-8 text-slate-400 mx-auto" aria-hidden="true" />
+              <h2 className="text-base font-semibold text-slate-900">
+                Sin apartados habilitados
+              </h2>
+              <p className="text-xs text-slate-600 max-w-md mx-auto">
+                Tu cuenta no tiene apartados visibles configurados en este momento. Contacta con el administrador para asignar acceso a las secciones correspondientes.
+              </p>
+            </div>
+          ) : (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={effectiveTab}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {effectiveTab === 'resumen' && (
+                  <OverviewView
+                    data={data}
+                    onNavigate={handleNavigate}
+                    onSelectUnit={handleSelectUnit}
+                    permissions={resumenPerms}
+                  />
+                )}
+                {effectiveTab === 'maquinaria' && (
+                  <ProductionView
+                    data={data}
+                    onRefresh={refreshSnapshot}
+                    permissions={prodPerms}
+                    onNavigate={handleNavigate}
+                  />
+                )}
+                {effectiveTab === 'inventario' && (
+                  <InventoryView
+                    data={data}
+                    onRefresh={refreshSnapshot}
+                    permissions={invPerms}
+                  />
+                )}
+                {effectiveTab === 'flota' && (
+                  <FleetHub
+                    data={data}
+                    subTab={fleetSubTab}
+                    onSubTabChange={setFleetSubTab}
+                    onSelectUnit={handleSelectUnit}
+                    onRefresh={refreshSnapshot}
+                    permissions={fleetPerms}
+                    onNavigate={handleNavigate}
+                  />
+                )}
+                {effectiveTab === 'presencia' && (
+                  <AttendanceView
+                    key={attendanceSubTab}
+                    data={data}
+                    onRefresh={refreshSnapshot}
+                    permissions={presencePerms}
+                    initialSubTab={attendanceSubTab}
+                  />
+                )}
+                {effectiveTab === 'administracion' && adminPerms.read && (
+                  <AdminView
+                    data={data}
+                    onRefresh={refreshSnapshot}
+                    permissions={adminPerms}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          )}
         </main>
       </div>
 
@@ -409,6 +532,7 @@ export function ErpWorkspace({
           data={data}
           onClose={() => setSelectedUnitId(null)}
           onRefresh={refreshSnapshot}
+          canModify={fleetPerms.modify}
         />
       )}
     </div>

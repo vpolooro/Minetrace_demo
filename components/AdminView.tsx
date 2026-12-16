@@ -21,6 +21,7 @@ import {
   Save,
   Settings2,
   Shield,
+  Sliders,
   Trash2,
   Truck,
   Upload,
@@ -34,6 +35,7 @@ import type {
   AppUserRole,
   ErpSettings,
   ErpSnapshot,
+  ModulePermissions,
   SmtpEncryption,
   Worker,
   WorkerRole,
@@ -41,6 +43,7 @@ import type {
 } from '@/lib/types';
 import { erpFetch } from '@/lib/client-auth';
 import { getConfiguredWorkerRoles, getWorkerRoleLabel } from '@/lib/format';
+import { APP_USER_ROLES, canViewSection } from '@/lib/permissions';
 import { processAppLogoImage, processWorkerCarnetPhoto } from '@/lib/image-upload';
 import { sanitizeRoleCode } from '@/lib/validation';
 import {
@@ -49,6 +52,14 @@ import {
   AdminMachineryRecordsPanel,
   AdminPresenceRecordsPanel,
 } from '@/components/admin/AdminSectionEditors';
+import { AccessControlEditor } from '@/components/admin/AccessControlEditor';
+import { BrandLogo, BrandWordmark } from '@/components/BrandMark';
+import { PdfExportButton } from '@/components/PdfExportButton';
+import { DEFAULT_APP_LOGO_URL } from '@/lib/brand';
+import { downloadErpPdfReport } from '@/lib/pdf-reports';
+import { WorkCenterMapBoard } from '@/components/WorkCenterMapBoard';
+import { StockpileZoneMapBoard } from '@/components/StockpileZoneMapBoard';
+import { CollapsibleSection } from '@/components/CollapsibleSection';
 
 type AdminSectionTab =
   | 'empresa'
@@ -70,7 +81,11 @@ interface ServerConnStatus {
 
 const APP_ROLE_LABELS: Record<AppUserRole, string> = {
   administrador: 'Administrador (Control Total)',
-  encargado: 'Encargado (Operación Diaria)',
+  gerente: 'Gerente / Jefe de Cantera',
+  ingeniero_minas: 'Ingeniero de Minas',
+  encargado: 'Encargado de Turno',
+  administrativo: 'Administrativo / Báscula',
+  taller: 'Jefe de Taller / Flota',
   consulta: 'Consulta (Solo Lectura)',
 };
 
@@ -218,11 +233,14 @@ function StringListEditor({
 export function AdminView({
   data,
   onRefresh,
+  permissions = { read: true, create: true, modify: true },
 }: {
   data: ErpSnapshot;
   onRefresh: () => Promise<void>;
+  permissions?: ModulePermissions;
 }) {
   const [activeSection, setActiveSection] = useState<AdminSectionTab>('empresa');
+  const [focusPermUserId, setFocusPermUserId] = useState<number | null>(null);
   const [settings, setSettings] = useState<ErpSettings>(data.settings);
   const [savingSettings, setSavingSettings] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -362,13 +380,64 @@ export function AdminView({
         app_config: { ...prev.app_config, logo_url: dataUrl },
       }));
       setStatusMsg(
-        'Logotipo cargado en vista previa. Pulse "Guardar Configuración" para aplicarlo.',
+        'Logotipo de aplicación cargado en vista previa. Pulse "Guardar Configuración" para aplicarlo.',
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error al procesar el logotipo.');
     } finally {
       e.target.value = '';
     }
+  }
+
+  async function handleCompanyLogoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg('');
+    try {
+      const dataUrl = await processAppLogoImage(file);
+      setSettings((prev) => ({
+        ...prev,
+        general: { ...prev.general, company_logo_url: dataUrl },
+      }));
+      setStatusMsg(
+        'Logotipo de empresa cargado en la plantilla de informes PDF. Pulse "Guardar Configuración" para conservarlo.',
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Error al procesar el logotipo de empresa.');
+    } finally {
+      e.target.value = '';
+    }
+  }
+
+  async function handleDownloadSamplePdfTemplate() {
+    await downloadErpPdfReport({
+      settings,
+      title: 'Informe de Muestra · Plantilla Oficial de Reportes',
+      subtitle: 'Vista de verificación de cabecera de aplicación, identidad de empresa y tabla de datos',
+      fileName: 'plantilla_informe_minetrace',
+      orientation: 'portrait',
+      filters: [
+        { label: 'Sección', value: 'Muestra de plantilla corporativa' },
+        { label: 'Centros', value: (settings.general.work_centers ?? []).slice(0, 2).join(', ') || 'Todos' },
+      ],
+      stats: [
+        { label: 'Acopios Activos', value: String(data.stockpiles.length) },
+        { label: 'Unidades Flota', value: String(data.fleetUnits.length) },
+        { label: 'Trabajadores', value: String(data.workers.length) },
+      ],
+      columns: [
+        { header: 'Código', width: 24 },
+        { header: 'Concepto / Elemento' },
+        { header: 'Ubicación / Zona' },
+        { header: 'Existencias', align: 'right', width: 32 },
+      ],
+      rows: data.stockpiles.slice(0, 5).map((sp) => [
+        sp.code,
+        `${sp.material_name} (${sp.granulometry})`,
+        sp.zone_location,
+        `${sp.current_tons.toLocaleString('es-ES')} t`,
+      ]),
+    });
   }
 
   async function handleNewWorkerPhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -706,6 +775,15 @@ export function AdminView({
     },
   ];
 
+  const visibleSectionItems = sectionItems.filter((item) =>
+    canViewSection(permissions, item.id),
+  );
+  const effectiveSection: AdminSectionTab | null = visibleSectionItems.some(
+    (s) => s.id === activeSection,
+  )
+    ? activeSection
+    : (visibleSectionItems[0]?.id ?? null);
+
   return (
     <div className="space-y-5">
       {/* Header Banner */}
@@ -762,17 +840,18 @@ export function AdminView({
               { id: 'modulos', title: 'Secciones del Menú' },
               { id: 'accesos', title: 'Control de Acceso' },
             ] as const
-          ).map((grp) => (
-            <div key={grp.id} className="space-y-1">
-              <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400">
-                {grp.title}
-              </div>
-              <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0">
-                {sectionItems
-                  .filter((item) => item.group === grp.id)
-                  .map((item) => {
+          ).map((grp) => {
+            const groupItems = visibleSectionItems.filter((item) => item.group === grp.id);
+            if (groupItems.length === 0) return null;
+            return (
+              <div key={grp.id} className="space-y-1">
+                <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400">
+                  {grp.title}
+                </div>
+                <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0">
+                  {groupItems.map((item) => {
                     const Icon = item.icon;
-                    const active = activeSection === item.id;
+                    const active = effectiveSection === item.id;
                     return (
                       <button
                         key={item.id}
@@ -807,9 +886,10 @@ export function AdminView({
                       </button>
                     );
                   })}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </aside>
 
         {/* Active Section Workspace */}
@@ -817,40 +897,33 @@ export function AdminView({
           {/* =============================================================== */}
           {/* 1A. CONFIGURACIÓN DE EMPRESA (DATOS, LOGO, TURNOS Y ROLES)      */}
           {/* =============================================================== */}
-          {activeSection === 'empresa' && (
+          {effectiveSection === 'empresa' && (
             <form onSubmit={handleSaveSettings} className="space-y-5">
               {/* Branding, Logo & Corporate Data */}
-              <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-5">
-                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 text-white">
-                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                    <Building2 className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                    <span>Identidad de Empresa, Logotipo y Datos Corporativos</span>
-                  </h3>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    El nombre y logotipo de la empresa se muestran en la cabecera de todas las páginas del ERP y del portal móvil de trabajadores
-                  </p>
-                </div>
+              <CollapsibleSection
+                title="Identidad de Empresa, Logotipo y Datos Corporativos"
+                subtitle="El nombre y logotipo de la empresa se muestran en la cabecera de todas las páginas del ERP y del portal móvil de trabajadores"
+                icon={<Building2 className="h-4 w-4 text-amber-400" aria-hidden="true" />}
+                defaultOpen={false}
+                contentClassName="p-5 space-y-5"
+              >
 
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
                   <div className="md:col-span-5 space-y-3">
-                    <div className="rounded-lg border border-slate-200 bg-slate-900 px-4 py-5 flex items-center gap-3 min-h-[96px]">
-                      {settings.app_config.logo_url ? (
-                        <img
-                          src={settings.app_config.logo_url}
-                          alt={`Logotipo de ${settings.general.company_name}`}
-                          referrerPolicy="no-referrer"
-                          className="h-10 max-w-[110px] object-contain shrink-0"
-                        />
-                      ) : (
-                        <div className="h-9 w-9 rounded-md bg-amber-600 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
-                          {getInitials(settings.general.company_name)}
-                        </div>
-                      )}
+                    <div className="rounded-lg border border-slate-200 bg-slate-900 px-4 py-5 flex items-center gap-3.5 min-h-[96px]">
+                      <BrandLogo
+                        src={settings.app_config.logo_url}
+                        alt={settings.app_config.app_name || 'MINETRACE'}
+                        className="h-12 w-auto max-w-[84px] object-contain shrink-0"
+                      />
                       <div className="min-w-0">
-                        <div className="font-display text-sm font-bold text-white truncate">
+                        <div className="text-lg leading-tight truncate">
+                          <BrandWordmark name={settings.app_config.app_name} theme="dark" />
+                        </div>
+                        <div className="text-xs font-medium text-slate-300 truncate mt-0.5">
                           {settings.general.company_name || 'Nombre de la Empresa'}
                         </div>
-                        <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                        <div className="text-[10px] text-slate-400 truncate mt-0.5">
                           Vista previa de cabecera global
                         </div>
                       </div>
@@ -859,7 +932,7 @@ export function AdminView({
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 cursor-pointer transition-colors">
                         <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Subir Logo Empresa</span>
+                        <span>Subir Otro Logo</span>
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp"
@@ -867,18 +940,21 @@ export function AdminView({
                           className="hidden"
                         />
                       </label>
-                      {settings.app_config.logo_url && (
+                      {settings.app_config.logo_url !== DEFAULT_APP_LOGO_URL && (
                         <button
                           type="button"
                           onClick={() =>
                             setSettings({
                               ...settings,
-                              app_config: { ...settings.app_config, logo_url: '' },
+                              app_config: {
+                                ...settings.app_config,
+                                logo_url: DEFAULT_APP_LOGO_URL,
+                              },
                             })
                           }
-                          className="px-3 py-2 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50"
+                          className="px-3 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100"
                         >
-                          Quitar logo
+                          Restaurar logo MINETRACE
                         </button>
                       )}
                     </div>
@@ -1006,19 +1082,154 @@ export function AdminView({
                     </div>
                   </div>
                 </div>
-              </section>
+
+                {/* Company Logo Upload & Live PDF Report Template Preview */}
+                <div className="pt-5 border-t border-slate-200 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h4 className="text-sm font-semibold text-slate-900">
+                        Logotipo de Empresa y Plantilla Oficial de Informes PDF
+                      </h4>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        En cada PDF descargado aparece el logo y nombre de la aplicación en pequeño arriba, y debajo el nombre y logotipo más grande de su empresa
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-amber-500 text-slate-950 font-semibold rounded-md hover:bg-amber-400 cursor-pointer transition-colors whitespace-nowrap">
+                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          {settings.general.company_logo_url
+                            ? 'Cambiar Logo Empresa'
+                            : 'Subir Logo de Empresa'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleCompanyLogoFileChange}
+                          className="hidden"
+                        />
+                      </label>
+                      {settings.general.company_logo_url && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSettings({
+                              ...settings,
+                              general: { ...settings.general, company_logo_url: '' },
+                            })
+                          }
+                          className="px-3 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 whitespace-nowrap"
+                        >
+                          Quitar Logo Empresa
+                        </button>
+                      )}
+                      <PdfExportButton
+                        onExport={handleDownloadSamplePdfTemplate}
+                        label="Descargar PDF de Prueba"
+                        theme="light"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Visual Paper Preview of the PDF Template */}
+                  <div className="border border-slate-300 rounded-lg bg-white shadow-sm overflow-hidden">
+                    {/* Band 1: Small App Header */}
+                    <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <BrandLogo
+                          src={settings.app_config.logo_url}
+                          alt={settings.app_config.app_name || 'MINETRACE'}
+                          className="h-5 w-auto max-w-[36px] object-contain shrink-0"
+                        />
+                        <span className="text-xs leading-none">
+                          <BrandWordmark name={settings.app_config.app_name} theme="light" />
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap">
+                        Informe ERP · Fecha de emisión automática
+                      </span>
+                    </div>
+
+                    {/* Band 2: Larger Company Logo & Company Name Below */}
+                    <div className="px-5 py-4 border-b-2 border-slate-900 relative">
+                      <div className="absolute bottom-0 left-0 h-0.5 w-28 bg-amber-500" />
+                      <div className="flex items-center gap-4">
+                        {settings.general.company_logo_url ? (
+                          <img
+                            src={settings.general.company_logo_url}
+                            alt={settings.general.company_name || 'Logo empresa'}
+                            className="h-14 w-auto max-w-[140px] object-contain shrink-0"
+                          />
+                        ) : (
+                          <div className="h-14 w-14 rounded-md bg-slate-900 text-white flex flex-col items-center justify-center shrink-0 relative overflow-hidden">
+                            <span className="absolute top-1.5 inset-x-2 h-0.5 bg-amber-500 rounded-full" />
+                            <span className="text-base font-bold tracking-wide mt-0.5">
+                              {getInitials(settings.general.company_name || 'EM')}
+                            </span>
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-lg font-bold text-slate-900 leading-tight truncate">
+                            {settings.general.company_name || 'Nombre de la Empresa'}
+                          </div>
+                          <div className="text-xs text-slate-500 mt-0.5 truncate">
+                            {[
+                              settings.general.quarry_cif ? `CIF: ${settings.general.quarry_cif}` : '',
+                              settings.general.address,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || 'CIF y dirección corporativa'}
+                          </div>
+                          {(settings.general.phone || settings.general.email) && (
+                            <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                              {[
+                                settings.general.phone ? `Tel: ${settings.general.phone}` : '',
+                                settings.general.email,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Band 3: Sample Report Content Preview */}
+                    <div className="px-5 py-3.5 space-y-2.5 bg-white">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900">
+                          Título del Informe (Histórico / Listado)
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          Página 1 de 1
+                        </span>
+                      </div>
+                      <div className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-600">
+                        Filtros aplicados: Selección múltiple activa (centros, zonas, categorías, fechas...)
+                      </div>
+                      <div className="grid grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded overflow-hidden text-[10px]">
+                        <div className="bg-slate-900 text-white font-semibold px-2.5 py-1.5">Fecha / Código</div>
+                        <div className="bg-slate-900 text-white font-semibold px-2.5 py-1.5">Concepto</div>
+                        <div className="bg-slate-900 text-white font-semibold px-2.5 py-1.5">Zona / Unidad</div>
+                        <div className="bg-slate-900 text-white font-semibold px-2.5 py-1.5 text-right">Total</div>
+                        <div className="bg-white px-2.5 py-1.5 font-mono text-slate-600">15/12/2026</div>
+                        <div className="bg-white px-2.5 py-1.5 text-slate-800">Registro filtrado #1</div>
+                        <div className="bg-white px-2.5 py-1.5 text-slate-600">Frente Calizo</div>
+                        <div className="bg-white px-2.5 py-1.5 font-mono text-right text-slate-900">1.120 t</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </CollapsibleSection>
 
               {/* Centers, Zones & Predefined Shifts */}
-              <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 text-white">
-                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                    <ImageIcon className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                    <span>Centros, Zonas y Turnos de Trabajo Predefinidos</span>
-                  </h3>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Catálogos operativos compartidos entre el panel ERP, partes de producción y el portal móvil de fichaje
-                  </p>
-                </div>
+              <CollapsibleSection
+                title="Centros, Zonas y Turnos de Trabajo Predefinidos"
+                subtitle="Catálogos operativos compartidos entre el panel ERP, partes de producción y el portal móvil de fichaje"
+                icon={<ImageIcon className="h-4 w-4 text-amber-400" aria-hidden="true" />}
+                defaultOpen={false}
+                contentClassName="p-5 space-y-4"
+              >
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                   <StringListEditor
@@ -1058,19 +1269,16 @@ export function AdminView({
                     }
                   />
                 </div>
-              </section>
+              </CollapsibleSection>
 
               {/* Worker Roles / Positions Control */}
-              <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 text-white">
-                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                    <Briefcase className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                    <span>Control de Roles y Puestos de Trabajadores ({configuredRoles.length})</span>
-                  </h3>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Edite los puestos existentes o añada nuevos roles operativos. Los trabajadores podrán cambiar de puesto durante la misma jornada desde su portal móvil.
-                  </p>
-                </div>
+              <CollapsibleSection
+                title={`Control de Roles y Puestos de Trabajadores (${configuredRoles.length})`}
+                subtitle="Edite los puestos existentes o añada nuevos roles operativos. Los trabajadores podrán cambiar de puesto durante la misma jornada desde su portal móvil."
+                icon={<Briefcase className="h-4 w-4 text-amber-400" aria-hidden="true" />}
+                defaultOpen={false}
+                contentClassName="p-5 space-y-4"
+              >
 
                 <div className="space-y-2.5">
                   {configuredRoles.map((role) => {
@@ -1175,26 +1383,30 @@ export function AdminView({
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-100 flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingSettings}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap disabled:opacity-60"
-                  >
-                    <Save className="h-4 w-4" aria-hidden="true" />
-                    <span>
-                      {savingSettings ? 'Guardando...' : 'Guardar Configuración de Empresa'}
-                    </span>
-                  </button>
-                </div>
-              </section>
+              </CollapsibleSection>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap disabled:opacity-60"
+                >
+                  <Save className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {savingSettings ? 'Guardando...' : 'Guardar Configuración de Empresa'}
+                  </span>
+                </button>
+              </div>
             </form>
+          )}
+          {effectiveSection === 'empresa' && (
+            <WorkCenterMapBoard data={data} onRefresh={onRefresh} canEditZones={true} />
           )}
 
           {/* =============================================================== */}
           {/* 1B. CONFIGURACIÓN DE LA APLICACIÓN (SQL MARIADB Y SMTP)         */}
           {/* =============================================================== */}
-          {activeSection === 'aplicacion' && (
+          {effectiveSection === 'aplicacion' && (
             <form onSubmit={handleSaveSettings} className="space-y-5">
               <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <p className="text-xs text-slate-600">
@@ -1211,17 +1423,13 @@ export function AdminView({
               </div>
 
               {/* SQL MariaDB Connection Config */}
-              <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-white">
-                  <div>
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <Database className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                      <span>Conexión Base de Datos SQL (MariaDB)</span>
-                    </h3>
-                    <p className="text-xs text-slate-300 mt-0.5">
-                      Parámetros de conexión del servidor MariaDB alojado. La contraseña se mantiene únicamente en las variables de entorno del servidor (<code className="font-mono text-amber-300">MARIADB_PASSWORD</code>).
-                    </p>
-                  </div>
+              <CollapsibleSection
+                title="Conexión Base de Datos SQL (MariaDB)"
+                subtitle="Parámetros de conexión del servidor MariaDB alojado. La contraseña se mantiene únicamente en las variables de entorno del servidor (MARIADB_PASSWORD)."
+                icon={<Database className="h-4 w-4 text-amber-400" aria-hidden="true" />}
+                defaultOpen={false}
+                contentClassName="p-5 space-y-4"
+                headerActions={
                   <button
                     type="button"
                     onClick={handleTestSqlConnection}
@@ -1234,7 +1442,8 @@ export function AdminView({
                     />
                     <span>{testingSql ? 'Verificando...' : 'Probar Conexión SQL'}</span>
                   </button>
-                </div>
+                }
+              >
 
                 {connStatus && (
                   <div className="p-3 rounded-md bg-slate-50 border border-slate-200 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
@@ -1377,20 +1586,16 @@ export function AdminView({
                     </label>
                   </div>
                 </div>
-              </section>
+              </CollapsibleSection>
 
               {/* SMTP Email Server Config */}
-              <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-                <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg p-3.5 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-white">
-                  <div>
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <Mail className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                      <span>Servidor SMTP (Correo de la Aplicación y Alertas)</span>
-                    </h3>
-                    <p className="text-xs text-slate-300 mt-0.5">
-                      Configuración del correo saliente para avisos de ITV, seguros, stock mínimo y notificaciones. La clave SMTP se lee de <code className="font-mono text-amber-300">SMTP_PASSWORD</code> en el servidor.
-                    </p>
-                  </div>
+              <CollapsibleSection
+                title="Servidor SMTP (Correo de la Aplicación y Alertas)"
+                subtitle="Configuración del correo saliente para avisos de ITV, seguros, stock mínimo y notificaciones. La clave SMTP se lee de SMTP_PASSWORD en el servidor."
+                icon={<Mail className="h-4 w-4 text-amber-400" aria-hidden="true" />}
+                defaultOpen={false}
+                contentClassName="p-5 space-y-4"
+                headerActions={
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-white cursor-pointer shrink-0">
                     <input
                       type="checkbox"
@@ -1408,7 +1613,8 @@ export function AdminView({
                     />
                     <span>Habilitar correo SMTP</span>
                   </label>
-                </div>
+                }
+              >
 
                 {connStatus && (
                   <div className="p-3 rounded-md bg-slate-50 border border-slate-200 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
@@ -1584,39 +1790,35 @@ export function AdminView({
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-100 flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingSettings}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap disabled:opacity-60"
-                  >
-                    <Save className="h-4 w-4" aria-hidden="true" />
-                    <span>
-                      {savingSettings ? 'Guardando...' : 'Guardar Configuración de Aplicación'}
-                    </span>
-                  </button>
-                </div>
-              </section>
+              </CollapsibleSection>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 transition-colors whitespace-nowrap disabled:opacity-60"
+                >
+                  <Save className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {savingSettings ? 'Guardando...' : 'Guardar Configuración de Aplicación'}
+                  </span>
+                </button>
+              </div>
             </form>
           )}
 
           {/* =============================================================== */}
           {/* 2. SECCIÓN MAQUINARIA                                           */}
           {/* =============================================================== */}
-          {activeSection === 'maquinaria' && (
-            <form
-              onSubmit={handleSaveSettings}
-              className="bg-white border border-slate-200 rounded-lg p-5 space-y-5"
-            >
-              <div className="border-b border-slate-100 pb-3">
-                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                  <Factory className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                  <span>Parámetros de Maquinaria y Costes de Producción</span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Referencia de coste por tonelada triturada, equipos fijos de planta y turnos productivos
-                </p>
-              </div>
+          {effectiveSection === 'maquinaria' && (
+            <form onSubmit={handleSaveSettings}>
+              <CollapsibleSection
+                title="Parámetros de Maquinaria y Costes de Producción"
+                subtitle="Referencia de coste por tonelada triturada, equipos fijos de planta y turnos productivos"
+                icon={<Factory className="h-4 w-4 text-amber-400" aria-hidden="true" />}
+                defaultOpen={false}
+                contentClassName="p-5 space-y-5"
+              >
 
               <div className="max-w-sm">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1680,9 +1882,10 @@ export function AdminView({
                   <span>{savingSettings ? 'Guardando...' : 'Guardar Parámetros Maquinaria'}</span>
                 </button>
               </div>
+              </CollapsibleSection>
             </form>
           )}
-          {activeSection === 'maquinaria' && (
+          {effectiveSection === 'maquinaria' && (
             <AdminMachineryRecordsPanel
               data={data}
               onRefresh={onRefresh}
@@ -1694,20 +1897,15 @@ export function AdminView({
           {/* =============================================================== */}
           {/* 3. SECCIÓN ACOPIOS E INVENTARIO                                 */}
           {/* =============================================================== */}
-          {activeSection === 'inventario' && (
-            <form
-              onSubmit={handleSaveSettings}
-              className="bg-white border border-slate-200 rounded-lg p-5 space-y-5"
-            >
-              <div className="border-b border-slate-100 pb-3">
-                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                  <Layers className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                  <span>Parámetros de Acopios e Inventario</span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Reglas de alerta de stock mínimo, capacidad estándar por acopio y familias de áridos
-                </p>
-              </div>
+          {effectiveSection === 'inventario' && (
+            <form onSubmit={handleSaveSettings}>
+              <CollapsibleSection
+                title="Parámetros de Acopios e Inventario"
+                subtitle="Reglas de alerta de stock mínimo, capacidad estándar por acopio y familias de áridos"
+                icon={<Layers className="h-4 w-4 text-amber-400" aria-hidden="true" />}
+                defaultOpen={false}
+                contentClassName="p-5 space-y-5"
+              >
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
                 <div>
@@ -1784,6 +1982,18 @@ export function AdminView({
                 }
               />
 
+              <StringListEditor
+                label="Zonas de Acopio (independientes de las Zonas de Trabajo)"
+                items={settings.inventory.stockpile_zones ?? []}
+                placeholder="Ej: Explanada Este · Áridos Finos"
+                onChange={(stockpile_zones) =>
+                  setSettings({
+                    ...settings,
+                    inventory: { ...settings.inventory, stockpile_zones },
+                  })
+                }
+              />
+
               <div className="pt-3 border-t border-slate-100 flex justify-end">
                 <button
                   type="submit"
@@ -1794,9 +2004,10 @@ export function AdminView({
                   <span>{savingSettings ? 'Guardando...' : 'Guardar Parámetros Acopios'}</span>
                 </button>
               </div>
+              </CollapsibleSection>
             </form>
           )}
-          {activeSection === 'inventario' && (
+          {effectiveSection === 'inventario' && (
             <AdminInventoryRecordsPanel
               data={data}
               onRefresh={onRefresh}
@@ -1804,24 +2015,26 @@ export function AdminView({
               onError={setErrorMsg}
             />
           )}
+          {effectiveSection === 'inventario' && (
+            <StockpileZoneMapBoard
+              data={data}
+              onRefresh={onRefresh}
+              canEditZones={true}
+            />
+          )}
 
           {/* =============================================================== */}
           {/* 4. SECCIÓN FLOTAS DE VEHÍCULOS                                  */}
           {/* =============================================================== */}
-          {activeSection === 'flota' && (
-            <form
-              onSubmit={handleSaveSettings}
-              className="bg-white border border-slate-200 rounded-lg p-5 space-y-5"
-            >
-              <div className="border-b border-slate-100 pb-3">
-                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                  <Truck className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                  <span>Parámetros de Flotas de Vehículos, Taller y Plazos</span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Preavisos de ITV y seguros, frecuencias de mantenimiento preventivo y precios guía de combustible
-                </p>
-              </div>
+          {effectiveSection === 'flota' && (
+            <form onSubmit={handleSaveSettings}>
+              <CollapsibleSection
+                title="Parámetros de Flotas de Vehículos, Taller y Plazos"
+                subtitle="Preavisos de ITV y seguros, frecuencias de mantenimiento preventivo y precios guía de combustible"
+                icon={<Truck className="h-4 w-4 text-amber-400" aria-hidden="true" />}
+                defaultOpen={false}
+                contentClassName="p-5 space-y-5"
+              >
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div>
@@ -1941,9 +2154,10 @@ export function AdminView({
                   <span>{savingSettings ? 'Guardando...' : 'Guardar Parámetros Flota'}</span>
                 </button>
               </div>
+              </CollapsibleSection>
             </form>
           )}
-          {activeSection === 'flota' && (
+          {effectiveSection === 'flota' && (
             <AdminFleetRecordsPanel
               data={data}
               onRefresh={onRefresh}
@@ -1955,20 +2169,15 @@ export function AdminView({
           {/* =============================================================== */}
           {/* 5. SECCIÓN CONTROL DE PRESENCIA                                 */}
           {/* =============================================================== */}
-          {activeSection === 'presencia' && (
-            <form
-              onSubmit={handleSaveSettings}
-              className="bg-white border border-slate-200 rounded-lg p-5 space-y-5"
-            >
-              <div className="border-b border-slate-100 pb-3">
-                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                  <ClipboardClock className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                  <span>Parámetros de Control de Presencia y Portal Móvil</span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Reglas de cómputo de jornadas, pausas por defecto y opciones del fichaje desde móvil (/fichaje)
-                </p>
-              </div>
+          {effectiveSection === 'presencia' && (
+            <form onSubmit={handleSaveSettings}>
+              <CollapsibleSection
+                title="Parámetros de Control de Presencia y Portal Móvil"
+                subtitle="Reglas de cómputo de jornadas, pausas por defecto y opciones del fichaje desde móvil (/fichaje)"
+                icon={<ClipboardClock className="h-4 w-4 text-amber-400" aria-hidden="true" />}
+                defaultOpen={false}
+                contentClassName="p-5 space-y-5"
+              >
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -2066,9 +2275,10 @@ export function AdminView({
                   <span>{savingSettings ? 'Guardando...' : 'Guardar Parámetros Presencia'}</span>
                 </button>
               </div>
+              </CollapsibleSection>
             </form>
           )}
-          {activeSection === 'presencia' && (
+          {effectiveSection === 'presencia' && (
             <AdminPresenceRecordsPanel
               data={data}
               onRefresh={onRefresh}
@@ -2080,18 +2290,14 @@ export function AdminView({
           {/* =============================================================== */}
           {/* 6. USUARIOS DE APLICACIÓN (SEPARADO DE TRABAJADORES)            */}
           {/* =============================================================== */}
-          {activeSection === 'usuarios' && (
-            <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-              <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
-                <div>
-                  <h3 className="text-base font-semibold text-white flex items-center gap-2">
-                    <Shield className="h-5 w-5 text-amber-400" aria-hidden="true" />
-                    <span>Usuarios de Acceso al ERP (Control de Aplicación)</span>
-                  </h3>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Altas, bajas y asignación de roles para dirección, encargados y perfiles de consulta
-                  </p>
-                </div>
+          {effectiveSection === 'usuarios' && (
+            <CollapsibleSection
+              title="Usuarios de Acceso al ERP (Control de Aplicación)"
+              subtitle="Altas, bajas y asignación de roles para dirección, encargados y perfiles de consulta"
+              icon={<Shield className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+              badge={`${data.appUsers.length} usuarios`}
+              defaultOpen={false}
+              headerActions={
                 <button
                   type="button"
                   onClick={() => {
@@ -2103,7 +2309,8 @@ export function AdminView({
                   <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Alta Usuario ERP</span>
                 </button>
-              </div>
+              }
+            >
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
@@ -2146,9 +2353,11 @@ export function AdminView({
                               className="px-2.5 py-1 text-xs border border-slate-200 rounded bg-white"
                               aria-label={`Rol de ${u.username}`}
                             >
-                              <option value="administrador">Administrador</option>
-                              <option value="encargado">Encargado</option>
-                              <option value="consulta">Consulta</option>
+                              {APP_USER_ROLES.map((r) => (
+                                <option key={r.code} value={r.code}>
+                                  {r.label}
+                                </option>
+                              ))}
                             </select>
                           </td>
                           <td className="py-2.5 px-4">
@@ -2161,6 +2370,27 @@ export function AdminView({
                             </span>
                           </td>
                           <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFocusPermUserId(u.id);
+                                const el = document.getElementById('admin-access-control-editor');
+                                el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                              }}
+                              title="Controlar qué apartados y secciones puede ver este usuario"
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold border rounded transition-colors ${
+                                settings.user_permissions?.[String(u.id)]
+                                  ? 'border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                  : 'border-slate-200 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              <Sliders className="h-3 w-3" aria-hidden="true" />
+                              <span>
+                                {settings.user_permissions?.[String(u.id)]
+                                  ? 'Secciones (Pers.)'
+                                  : 'Secciones'}
+                              </span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -2209,24 +2439,39 @@ export function AdminView({
                   </tbody>
                 </table>
               </div>
-            </section>
+            </CollapsibleSection>
+          )}
+
+          {effectiveSection === 'usuarios' && (
+            <AccessControlEditor
+              appUsers={data.appUsers}
+              rolePermissions={settings.role_permissions}
+              userPermissions={settings.user_permissions}
+              focusUserId={focusPermUserId}
+              onClearFocusUser={() => setFocusPermUserId(null)}
+              onChange={(nextRolePerms, nextUserPerms) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  role_permissions: nextRolePerms,
+                  user_permissions: nextUserPerms,
+                }))
+              }
+              onSave={handleSaveSettings}
+              saving={savingSettings}
+            />
           )}
 
           {/* =============================================================== */}
           {/* 7. TRABAJADORES (ALTAS/BAJAS, FOTO CARNET 3:4 Y PIN)            */}
           {/* =============================================================== */}
-          {activeSection === 'trabajadores' && (
-            <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-              <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
-                <div>
-                  <h3 className="text-base font-semibold text-white flex items-center gap-2">
-                    <UserCheck className="h-5 w-5 text-amber-400" aria-hidden="true" />
-                    <span>Trabajadores: Altas, Bajas, Foto Carnet y Acceso Móvil</span>
-                  </h3>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Gestione altas/bajas, suba la foto tipo carnet (3:4) visible en el portal del trabajador y asigne su PIN personal
-                  </p>
-                </div>
+          {effectiveSection === 'trabajadores' && (
+            <CollapsibleSection
+              title="Trabajadores: Altas, Bajas, Foto Carnet y Acceso Móvil"
+              subtitle="Gestione altas/bajas, suba la foto tipo carnet (3:4) visible en el portal del trabajador y asigne su PIN personal"
+              icon={<UserCheck className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+              badge={`${data.workers.length} trabajadores`}
+              defaultOpen={false}
+              headerActions={
                 <button
                   type="button"
                   onClick={() => {
@@ -2238,7 +2483,8 @@ export function AdminView({
                   <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Alta Trabajador</span>
                 </button>
-              </div>
+              }
+            >
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
@@ -2407,7 +2653,7 @@ export function AdminView({
                   </tbody>
                 </table>
               </div>
-            </section>
+            </CollapsibleSection>
           )}
         </div>
       </div>

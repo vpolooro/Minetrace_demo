@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getErpUserFromRequest } from '@/lib/auth';
-import { getErpSnapshot } from '@/lib/db';
+import { getErpSettings, getErpSnapshot } from '@/lib/db';
+import { hasModulePermission } from '@/lib/permissions';
 
 export async function GET(req: NextRequest) {
   const session = getErpUserFromRequest(req);
@@ -12,7 +13,18 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const snapshot = await getErpSnapshot(session.role === 'administrador');
+    const settings = await getErpSettings();
+    const canReadAdmin =
+      session.role === 'administrador' ||
+      hasModulePermission(
+        session.role,
+        'administracion',
+        'read',
+        settings.role_permissions,
+        settings.user_permissions,
+        session.userId,
+      );
+    const snapshot = await getErpSnapshot(canReadAdmin);
     return NextResponse.json(snapshot);
   } catch (error) {
     console.error('Error loading ERP snapshot:', error);

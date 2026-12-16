@@ -64,11 +64,11 @@ CREATE TABLE IF NOT EXISTS production_logs (
   INDEX idx_prod_date (production_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 4. Ficha Unificada de Flota (Coches, Furgonetas, Camiones y Máquinas)
+-- 4. Ficha Unificada de Flota (Coches, Furgonetas, Camiones, Máquinas, Alquiler y Contrata)
 CREATE TABLE IF NOT EXISTS fleet_units (
   id INT AUTO_INCREMENT PRIMARY KEY,
   internal_code VARCHAR(32) NOT NULL UNIQUE,
-  category ENUM('coche', 'furgoneta', 'camion', 'maquina') NOT NULL,
+  category ENUM('coche', 'furgoneta', 'camion', 'maquina', 'alquiler', 'contrata') NOT NULL,
   brand_model VARCHAR(120) NOT NULL,
   license_plate VARCHAR(32) NOT NULL,
   vin_chassis VARCHAR(64) NOT NULL UNIQUE,
@@ -82,6 +82,15 @@ CREATE TABLE IF NOT EXISTS fleet_units (
   acquisition_date DATE NOT NULL,
   image_url MEDIUMTEXT NULL,
   daily_notes TEXT NULL,
+  contract_provider VARCHAR(140) NULL,
+  contract_start_date DATE NULL,
+  contract_end_date DATE NULL,
+  contract_rate_eur DECIMAL(10,2) NULL DEFAULT 0.00,
+  contract_billing_unit ENUM('dia', 'semana', 'mes', 'hora', 'total') NULL DEFAULT 'mes',
+  includes_driver TINYINT(1) NOT NULL DEFAULT 0,
+  includes_fuel TINYINT(1) NOT NULL DEFAULT 0,
+  includes_repairs TINYINT(1) NOT NULL DEFAULT 0,
+  contract_notes TEXT NULL,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_fleet_category (category),
   INDEX idx_fleet_plate (license_plate)
@@ -193,7 +202,7 @@ CREATE TABLE IF NOT EXISTS app_users (
   username VARCHAR(60) NOT NULL UNIQUE,
   full_name VARCHAR(120) NOT NULL,
   email VARCHAR(140) NOT NULL DEFAULT '',
-  role ENUM('administrador', 'encargado', 'consulta') NOT NULL DEFAULT 'consulta',
+  role VARCHAR(40) NOT NULL DEFAULT 'consulta',
   password_hash VARCHAR(255) NOT NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   last_login_at TIMESTAMP NULL,

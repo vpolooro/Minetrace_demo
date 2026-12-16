@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getErpUserFromRequest } from '@/lib/auth';
+import { authorizeAnyErpModule, authorizeErpModule } from '@/lib/auth-rbac';
 import { createProductionLog, deleteProductionLog, updateProductionLog } from '@/lib/db';
 import {
   assertValidEnum,
@@ -10,10 +10,10 @@ import {
 } from '@/lib/validation';
 
 export async function POST(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador', 'encargado']);
+  const session = await authorizeErpModule(req, 'maquinaria', 'create');
   if (!session) {
     return NextResponse.json(
-      { error: 'Permisos insuficientes para registrar producción.' },
+      { error: 'Tu rol no tiene permiso para crear partes de producción.' },
       { status: 403 },
     );
   }
@@ -56,10 +56,13 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador']);
+  const session = await authorizeAnyErpModule(req, [
+    { moduleId: 'maquinaria', action: 'modify' },
+    { moduleId: 'administracion', action: 'modify' },
+  ]);
   if (!session) {
     return NextResponse.json(
-      { error: 'Solo el administrador puede editar partes de producción y maquinaria.' },
+      { error: 'Tu rol no tiene permiso para modificar partes de producción.' },
       { status: 403 },
     );
   }
@@ -122,10 +125,10 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador']);
+  const session = await authorizeErpModule(req, 'administracion', 'modify');
   if (!session) {
     return NextResponse.json(
-      { error: 'Solo el administrador puede eliminar partes de producción.' },
+      { error: 'Permisos insuficientes para eliminar partes de producción.' },
       { status: 403 },
     );
   }

@@ -1,5 +1,6 @@
 import type {
   ComplianceDeadline,
+  ContractBillingUnit,
   FleetCategory,
   FleetStatus,
   ProductionLog,
@@ -69,6 +70,16 @@ export const CATEGORY_LABELS: Record<FleetCategory, string> = {
   furgoneta: 'Furgoneta',
   camion: 'Camión',
   maquina: 'Máquina',
+  alquiler: 'Alquiler',
+  contrata: 'Contrata',
+};
+
+export const CONTRACT_BILLING_LABELS: Record<ContractBillingUnit, string> = {
+  dia: '€/día',
+  semana: '€/semana',
+  mes: '€/mes',
+  hora: '€/hora',
+  total: '€ total',
 };
 
 export const STATUS_LABELS: Record<FleetStatus, string> = {
@@ -100,7 +111,19 @@ export const FALLBACK_WORKER_ROLES: WorkerRoleConfig[] = [
   {
     code: 'administracion',
     label: 'Administración',
-    description: 'Báscula, oficina técnica y dirección facultativa',
+    description: 'Báscula, oficina técnica y gestión administrativa',
+    active: true,
+  },
+  {
+    code: 'gerente_cantera',
+    label: 'Gerente / Jefe de Cantera',
+    description: 'Dirección de explotación, coordinación general y supervisión de cantera',
+    active: true,
+  },
+  {
+    code: 'ingeniero_minas',
+    label: 'Ingeniero de Minas',
+    description: 'Dirección facultativa, diseño de frentes, voladuras, seguridad minera y calidad',
     active: true,
   },
 ];

@@ -5,11 +5,11 @@ import { useState } from 'react';
 import {
   ClipboardClock,
   Lock,
-  ShieldCheck,
   UserCheck,
 } from 'lucide-react';
 import type { AuthUserSession, ErpSnapshot } from '@/lib/types';
 import { erpFetch, setErpBearerToken } from '@/lib/client-auth';
+import { BrandLogo, BrandWordmark } from './BrandMark';
 import { ErpWorkspace } from './ErpWorkspace';
 
 interface BootstrapInfo {
@@ -132,27 +132,19 @@ export function ErpAuthGate({
   return (
     <div className="min-h-screen bg-slate-900 flex flex-col justify-center items-center p-4">
       <div className="w-full max-w-md space-y-5">
-        <div className="text-center space-y-2">
-          {bootstrap.appLogoUrl ? (
-            <div className="flex justify-center">
-              <img
-                src={bootstrap.appLogoUrl}
-                alt={bootstrap.companyName}
-                referrerPolicy="no-referrer"
-                className="max-h-14 max-w-[220px] object-contain"
-              />
-            </div>
-          ) : (
-            <div className="inline-flex items-center gap-2 text-amber-400 text-xs font-semibold uppercase tracking-wider">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              <span>Control de Acceso Corporativo</span>
-            </div>
-          )}
-          <h1 className="font-display text-2xl font-bold text-white tracking-tight">
-            {bootstrap.companyName}
+        <div className="text-center space-y-2.5">
+          <div className="flex justify-center">
+            <BrandLogo
+              src={bootstrap.appLogoUrl}
+              alt={bootstrap.appName || 'MINETRACE'}
+              className="h-20 w-auto max-w-[240px] object-contain drop-shadow-md"
+            />
+          </div>
+          <h1 className="text-3xl leading-none">
+            <BrandWordmark name={bootstrap.appName} theme="dark" />
           </h1>
-          <p className="text-xs text-slate-400">
-            {bootstrap.appName || 'CanteraGestión'} ERP
+          <p className="text-xs font-medium text-slate-300">
+            {bootstrap.companyName}
           </p>
         </div>
 

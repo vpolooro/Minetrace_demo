@@ -4,6 +4,8 @@ import { useState } from 'react';
 import Image from 'next/image';
 import {
   AlertTriangle,
+  Briefcase,
+  CalendarRange,
   Car,
   CheckCircle2,
   Hammer,
@@ -94,7 +96,11 @@ export function VehiclePhoto({
         ? Wrench
         : category === 'camion'
           ? Truck
-          : Hammer;
+          : category === 'alquiler'
+            ? CalendarRange
+            : category === 'contrata'
+              ? Briefcase
+              : Hammer;
 
   if (!src || failed) {
     return (

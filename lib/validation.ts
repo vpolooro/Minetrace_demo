@@ -26,8 +26,12 @@ export function sanitizeImageUrl(value: unknown): string {
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
   if (!trimmed) return '';
-  // Allow local relative paths under /images/
-  if (trimmed.startsWith('/images/')) {
+  // Allow local relative paths under /images/ or /assets/ (blocking traversal)
+  if (
+    (trimmed.startsWith('/images/') || trimmed.startsWith('/assets/')) &&
+    !trimmed.includes('..') &&
+    !trimmed.includes('\\')
+  ) {
     return trimmed.slice(0, 300);
   }
   // Allow safe base64 image data URIs (jpg/png/webp only, max 1.5MB)

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getErpUserFromRequest } from '@/lib/auth';
+import { authorizeErpModule } from '@/lib/auth-rbac';
 import { createWorker } from '@/lib/db';
 import {
   sanitizePositiveNumber,
@@ -8,10 +8,10 @@ import {
 } from '@/lib/validation';
 
 export async function POST(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador']);
+  const session = await authorizeErpModule(req, 'administracion', 'create');
   if (!session) {
     return NextResponse.json(
-      { error: 'Solo el administrador puede dar de alta trabajadores.' },
+      { error: 'Permisos insuficientes para dar de alta trabajadores.' },
       { status: 403 },
     );
   }

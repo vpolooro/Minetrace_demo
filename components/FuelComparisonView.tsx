@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { BarChart3, Fuel, Plus, X } from 'lucide-react';
-import type { ErpSnapshot, FleetCategory, FleetUnit } from '@/lib/types';
+import { useMemo, useState } from 'react';
+import { BarChart3, Fuel, Plus, RotateCcw, X } from 'lucide-react';
+import type { ErpSnapshot, FleetUnit, ModulePermissions } from '@/lib/types';
 import { erpFetch } from '@/lib/client-auth';
 import {
   CATEGORY_LABELS,
@@ -10,6 +10,10 @@ import {
   formatDateEs,
   formatNumber,
 } from '@/lib/format';
+import { downloadErpPdfReport } from '@/lib/pdf-reports';
+import { CollapsibleSection } from './CollapsibleSection';
+import { MultiSelectFilter } from './MultiSelectFilter';
+import { PdfExportButton } from './PdfExportButton';
 
 interface UnitAggregatedMetrics {
   unit: FleetUnit;
@@ -31,13 +35,18 @@ export function FuelComparisonView({
   data,
   onSelectUnit,
   onRefresh,
+  permissions = { read: true, create: true, modify: true },
 }: {
   data: ErpSnapshot;
   onSelectUnit: (unit: FleetUnit) => void;
   onRefresh: () => Promise<void>;
+  permissions?: ModulePermissions;
 }) {
-  const [unitFilter, setUnitFilter] = useState<'todas' | number>('todas');
-  const [compareCategory, setCompareCategory] = useState<'todas' | FleetCategory>('todas');
+  const [unitFilter, setUnitFilter] = useState<string[]>([]);
+  const [driverFilter, setDriverFilter] = useState<string[]>([]);
+  const [fuelDateFrom, setFuelDateFrom] = useState('');
+  const [fuelDateTo, setFuelDateTo] = useState('');
+  const [compareCategories, setCompareCategories] = useState<string[]>([]);
   const [selectedCompareIds, setSelectedCompareIds] = useState<number[]>(
     data.fleetUnits.map((u) => u.id),
   );
@@ -91,21 +100,197 @@ export function FuelComparisonView({
     };
   });
 
+  const unitOptions = useMemo(
+    () =>
+      data.fleetUnits.map((u) => ({
+        value: String(u.id),
+        label: `${u.internal_code} · ${u.license_plate}`,
+        sublabel: u.brand_model,
+      })),
+    [data.fleetUnits],
+  );
+
+  const driverOptions = useMemo(() => {
+    const names = Array.from(
+      new Set(data.fuelMileageLogs.map((l) => l.driver_name).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b, 'es'));
+    return names.map((n) => ({ value: n, label: n }));
+  }, [data.fuelMileageLogs]);
+
   const comparableStats = unitStats.filter((s) => {
-    if (compareCategory !== 'todas' && s.unit.category !== compareCategory) return false;
+    if (compareCategories.length > 0 && !compareCategories.includes(s.unit.category)) {
+      return false;
+    }
     return selectedCompareIds.includes(s.unit.id);
   });
 
   const maxTotalCost = Math.max(1, ...comparableStats.map((s) => s.totalCost));
 
-  const filteredLogs = data.fuelMileageLogs.filter((l) =>
-    unitFilter === 'todas' ? true : l.unit_id === unitFilter,
-  );
+  const filteredLogs = data.fuelMileageLogs.filter((l) => {
+    if (unitFilter.length > 0 && !unitFilter.includes(String(l.unit_id))) return false;
+    if (driverFilter.length > 0 && !driverFilter.includes(l.driver_name)) return false;
+    if (fuelDateFrom && l.log_date < fuelDateFrom) return false;
+    if (fuelDateTo && l.log_date > fuelDateTo) return false;
+    return true;
+  });
 
   function toggleCompareUnit(id: number) {
     setSelectedCompareIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
+  }
+
+  async function handleDownloadComparisonPdf() {
+    const sumKm = comparableStats.reduce((a, s) => a + s.kmTraveled, 0);
+    const sumH = comparableStats.reduce((a, s) => a + s.hoursWorked, 0);
+    const sumL = comparableStats.reduce((a, s) => a + s.fuelLiters, 0);
+    const sumFuel = comparableStats.reduce((a, s) => a + s.fuelCost, 0);
+    const sumMaint = comparableStats.reduce((a, s) => a + s.maintCost, 0);
+    const sumOther = comparableStats.reduce((a, s) => a + s.deadlineCost + s.otherCost, 0);
+    const sumTotal = comparableStats.reduce((a, s) => a + s.totalCost, 0);
+
+    await downloadErpPdfReport({
+      settings: data.settings,
+      title: 'Comparativa de Kilómetros, Combustible y Costes de Flota',
+      subtitle: 'Resumen acumulado por unidad de combustible, taller, seguros, ITV y otros gastos',
+      fileName: 'informe_comparativa_flota',
+      orientation: 'landscape',
+      filters: [
+        {
+          label: 'Categorías',
+          value: compareCategories
+            .map((c) => CATEGORY_LABELS[c as keyof typeof CATEGORY_LABELS] ?? c)
+            .join(', '),
+        },
+        {
+          label: 'Unidades Seleccionadas',
+          value: comparableStats.map((s) => s.unit.internal_code).join(', '),
+        },
+      ],
+      stats: [
+        { label: 'Unidades Comparadas', value: String(comparableStats.length) },
+        { label: 'Litros Totales', value: `${formatNumber(sumL, 1)} L` },
+        { label: 'Combustible', value: formatCurrency(sumFuel, 0) },
+        { label: 'Taller / Mant.', value: formatCurrency(sumMaint, 0) },
+        { label: 'Coste Total Flota', value: formatCurrency(sumTotal, 0) },
+      ],
+      columns: [
+        { header: 'Unidad · Matrícula' },
+        { header: 'Categoría', width: 24 },
+        { header: 'Km Reg.', align: 'right', width: 22 },
+        { header: 'Horas', align: 'right', width: 18 },
+        { header: 'Litros', align: 'right', width: 22 },
+        { header: 'Consumo', align: 'right', width: 24 },
+        { header: 'Combustible', align: 'right', width: 24 },
+        { header: 'Taller', align: 'right', width: 22 },
+        { header: 'Seg/ITV/Otros', align: 'right', width: 24 },
+        { header: 'Coste Total', align: 'right', width: 26 },
+      ],
+      rows: comparableStats.map((st) => [
+        `${st.unit.internal_code} · ${st.unit.license_plate} (${st.unit.brand_model})`,
+        CATEGORY_LABELS[st.unit.category],
+        `${formatNumber(st.kmTraveled, 0)} km`,
+        `${formatNumber(st.hoursWorked, 1)} h`,
+        `${formatNumber(st.fuelLiters, 1)} L`,
+        st.litersPer100Km !== null
+          ? `${formatNumber(st.litersPer100Km, 1)} L/100`
+          : st.litersPerHour !== null
+            ? `${formatNumber(st.litersPerHour, 1)} L/h`
+            : '—',
+        formatCurrency(st.fuelCost, 0),
+        formatCurrency(st.maintCost, 0),
+        formatCurrency(st.deadlineCost + st.otherCost, 0),
+        formatCurrency(st.totalCost, 0),
+      ]),
+      totalsRow: [
+        `TOTAL (${comparableStats.length})`,
+        '',
+        `${formatNumber(sumKm, 0)} km`,
+        `${formatNumber(sumH, 1)} h`,
+        `${formatNumber(sumL, 1)} L`,
+        '',
+        formatCurrency(sumFuel, 0),
+        formatCurrency(sumMaint, 0),
+        formatCurrency(sumOther, 0),
+        formatCurrency(sumTotal, 0),
+      ],
+    });
+  }
+
+  async function handleDownloadFuelHistoryPdf() {
+    const sumKm = filteredLogs.reduce((a, l) => a + l.km_traveled, 0);
+    const sumH = filteredLogs.reduce((a, l) => a + l.hours_worked, 0);
+    const sumL = filteredLogs.reduce((a, l) => a + l.fuel_liters, 0);
+    const sumFuel = filteredLogs.reduce((a, l) => a + l.total_fuel_cost_eur, 0);
+    const sumOther = filteredLogs.reduce((a, l) => a + l.other_expense_eur, 0);
+    const unitLabels = unitFilter
+      .map((id) => {
+        const u = data.fleetUnits.find((x) => String(x.id) === id);
+        return u ? `${u.internal_code} (${u.license_plate})` : id;
+      })
+      .join(', ');
+
+    await downloadErpPdfReport({
+      settings: data.settings,
+      title: 'Histórico de Repostajes, Kilómetros y Gastos de Flota',
+      subtitle: 'Detalle de consumos individuales, recorridos, horas trabajadas y gastos asociados',
+      fileName: 'informe_historico_repostajes',
+      orientation: 'landscape',
+      filters: [
+        { label: 'Unidades', value: unitLabels },
+        { label: 'Operadores', value: driverFilter.join(', ') },
+        {
+          label: 'Periodo',
+          value:
+            fuelDateFrom || fuelDateTo
+              ? `${fuelDateFrom ? formatDateEs(fuelDateFrom) : 'Inicio'} a ${fuelDateTo ? formatDateEs(fuelDateTo) : 'Actualidad'}`
+              : '',
+        },
+      ],
+      stats: [
+        { label: 'Registros', value: String(filteredLogs.length) },
+        { label: 'Km / Horas', value: `${formatNumber(sumKm, 0)} km · ${formatNumber(sumH, 1)} h` },
+        { label: 'Litros Totales', value: `${formatNumber(sumL, 1)} L` },
+        { label: 'Coste Combustible', value: formatCurrency(sumFuel, 2) },
+        { label: 'Otros Gastos', value: formatCurrency(sumOther, 2) },
+      ],
+      columns: [
+        { header: 'Fecha', width: 22 },
+        { header: 'Unidad' },
+        { header: 'Operador / Notas' },
+        { header: 'Km Rec.', align: 'right', width: 22 },
+        { header: 'Horas', align: 'right', width: 18 },
+        { header: 'Litros', align: 'right', width: 20 },
+        { header: '€/L', align: 'right', width: 18 },
+        { header: 'Combustible', align: 'right', width: 26 },
+        { header: 'Otros Gastos', align: 'right', width: 24 },
+      ],
+      rows: filteredLogs.map((log) => {
+        const u = data.fleetUnits.find((x) => x.id === log.unit_id);
+        return [
+          formatDateEs(log.log_date),
+          u ? `${u.internal_code} · ${u.license_plate} (${u.brand_model})` : `#${log.unit_id}`,
+          log.notes ? `${log.driver_name} — ${log.notes}` : log.driver_name,
+          `+${formatNumber(log.km_traveled, 0)} km`,
+          `+${formatNumber(log.hours_worked, 1)} h`,
+          `${formatNumber(log.fuel_liters, 1)} L`,
+          `${formatNumber(log.fuel_price_eur_l, 3)} €`,
+          formatCurrency(log.total_fuel_cost_eur, 2),
+          formatCurrency(log.other_expense_eur, 2),
+        ];
+      }),
+      totalsRow: [
+        `TOTAL (${filteredLogs.length})`,
+        '',
+        '',
+        `${formatNumber(sumKm, 0)} km`,
+        `${formatNumber(sumH, 1)} h`,
+        `${formatNumber(sumL, 1)} L`,
+        '',
+        formatCurrency(sumFuel, 2),
+        formatCurrency(sumOther, 2),
+      ],
+    });
   }
 
   async function handleCreateFuel(e: React.FormEvent) {
@@ -132,56 +317,62 @@ export function FuelComparisonView({
   return (
     <div className="space-y-6">
       {/* Unit Comparison Controls */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden space-y-5">
-        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-white">
-          <div>
-            <h2 className="text-base font-semibold text-white flex items-center gap-2">
-              <BarChart3 className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <span>Comparativa de Kilómetros, Combustible y Costes entre Unidades</span>
-            </h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Seleccione las unidades o categorías que desea comparar lado a lado
-            </p>
-          </div>
+      <CollapsibleSection
+        title="Comparativa de Kilómetros, Combustible y Costes entre Unidades"
+        subtitle="Seleccione las unidades o categorías que desea comparar lado a lado"
+        icon={<BarChart3 className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+        badge={`${comparableStats.length} unidades`}
+        headerActions={
+          <>
+            <MultiSelectFilter
+              options={[
+                { value: 'coche', label: 'Coches' },
+                { value: 'furgoneta', label: 'Furgonetas' },
+                { value: 'camion', label: 'Camiones' },
+                { value: 'maquina', label: 'Máquinas' },
+                { value: 'alquiler', label: 'Alquiler' },
+                { value: 'contrata', label: 'Contrata' },
+              ]}
+              selected={compareCategories}
+              onChange={setCompareCategories}
+              allLabel="Todas las categorías"
+              ariaLabel="Filtrar comparativa por categorías"
+              theme="dark"
+              align="right"
+              className="w-52"
+            />
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1 p-1 bg-slate-800/80 border border-slate-700 rounded-md">
-              {(['todas', 'coche', 'furgoneta', 'camion', 'maquina'] as const).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCompareCategory(cat)}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 ${
-                    compareCategory === cat
-                      ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {cat === 'todas' ? 'Todas' : CATEGORY_LABELS[cat]}
-                </button>
-              ))}
-            </div>
+            <PdfExportButton
+              onExport={handleDownloadComparisonPdf}
+              label="Descargar PDF"
+              theme="dark"
+            />
 
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMsg('');
-                setShowFuelModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-400 text-slate-950 rounded-md hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0 shadow-xs"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Registrar Repostaje / Km</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="px-5 pb-5 space-y-5">
+            {permissions.create && (
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg('');
+                  setShowFuelModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-400 text-slate-950 rounded-md hover:bg-amber-300 transition-colors whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Registrar Repostaje / Km</span>
+              </button>
+            )}
+          </>
+        }
+        defaultOpen={false}
+        contentClassName="px-5 pb-5 space-y-5"
+      >
 
         {/* Selectable checkboxes for comparison */}
         <div className="mt-4 flex flex-wrap gap-2">
           {data.fleetUnits
-            .filter((u) => compareCategory === 'todas' || u.category === compareCategory)
+            .filter(
+              (u) => compareCategories.length === 0 || compareCategories.includes(u.category),
+            )
             .map((u) => {
               const checked = selectedCompareIds.includes(u.id);
               return (
@@ -345,35 +536,71 @@ export function FuelComparisonView({
             </table>
           </div>
         )}
-        </div>
-      </section>
+      </CollapsibleSection>
 
       {/* Fuel & Mileage Historical Ledger */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
-          <div>
-            <h2 className="text-base font-semibold text-white flex items-center gap-2">
-              <Fuel className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <span>Historial de Repostajes, Kilómetros y Gastos</span>
-            </h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Consulte los consumos individuales y actualizaciones de odómetro/horómetro
-            </p>
+      <CollapsibleSection
+        title="Historial de Repostajes, Kilómetros y Gastos"
+        subtitle="Consulte los consumos individuales y actualizaciones de odómetro/horómetro"
+        icon={<Fuel className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+        badge={`${filteredLogs.length} registros`}
+        headerActions={
+          <PdfExportButton
+            onExport={handleDownloadFuelHistoryPdf}
+            label="Descargar PDF"
+            theme="dark"
+          />
+        }
+        defaultOpen={false}
+      >
+
+        {/* Multi-Select Filter Bar for Fuel History */}
+        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 flex-1">
+            <MultiSelectFilter
+              options={unitOptions}
+              selected={unitFilter}
+              onChange={setUnitFilter}
+              allLabel="Todas las unidades"
+              ariaLabel="Filtrar repostajes por unidades"
+            />
+            <MultiSelectFilter
+              options={driverOptions}
+              selected={driverFilter}
+              onChange={setDriverFilter}
+              allLabel="Todos los operadores"
+              ariaLabel="Filtrar repostajes por operadores"
+            />
+            <input
+              type="date"
+              value={fuelDateFrom}
+              onChange={(e) => setFuelDateFrom(e.target.value)}
+              aria-label="Repostajes desde fecha"
+              className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-md font-mono"
+            />
+            <input
+              type="date"
+              value={fuelDateTo}
+              onChange={(e) => setFuelDateTo(e.target.value)}
+              aria-label="Repostajes hasta fecha"
+              className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-md font-mono"
+            />
           </div>
-          <select
-            value={unitFilter}
-            onChange={(e) =>
-              setUnitFilter(e.target.value === 'todas' ? 'todas' : Number(e.target.value))
-            }
-            className="px-3 py-1.5 text-xs border border-slate-700 rounded-md bg-slate-800 text-white font-medium"
-          >
-            <option value="todas">Todas las unidades</option>
-            {data.fleetUnits.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.internal_code} · {u.license_plate} ({u.brand_model})
-              </option>
-            ))}
-          </select>
+          {(unitFilter.length > 0 || driverFilter.length > 0 || fuelDateFrom || fuelDateTo) && (
+            <button
+              type="button"
+              onClick={() => {
+                setUnitFilter([]);
+                setDriverFilter([]);
+                setFuelDateFrom('');
+                setFuelDateTo('');
+              }}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 bg-white rounded-md whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Limpiar</span>
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -436,7 +663,7 @@ export function FuelComparisonView({
             </tbody>
           </table>
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* Modal: Log Fuel & Mileage */}
       {showFuelModal && (

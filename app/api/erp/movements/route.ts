@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getErpUserFromRequest } from '@/lib/auth';
+import { authorizeErpModule } from '@/lib/auth-rbac';
 import { createStockMovement } from '@/lib/db';
 import {
   assertValidEnum,
@@ -10,10 +10,10 @@ import {
 } from '@/lib/validation';
 
 export async function POST(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador', 'encargado']);
+  const session = await authorizeErpModule(req, 'inventario', 'create');
   if (!session) {
     return NextResponse.json(
-      { error: 'Permisos insuficientes para registrar movimientos.' },
+      { error: 'Tu rol no tiene permiso para registrar movimientos de acopio.' },
       { status: 403 },
     );
   }

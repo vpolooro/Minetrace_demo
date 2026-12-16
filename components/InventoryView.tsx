@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -8,24 +8,46 @@ import {
   BarChart3,
   CheckCircle2,
   Layers,
+  Map as MapIcon,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import type { ErpSnapshot, MovementType } from '@/lib/types';
+import { StockpileZoneMapBoard } from './StockpileZoneMapBoard';
+import { StockpileZonesRowMatrix } from './ZoneStripMatrix';
+import type { ErpSnapshot, ModulePermissions, MovementType } from '@/lib/types';
 import { erpFetch } from '@/lib/client-auth';
 import { formatCurrency, formatDateEs, formatNumber } from '@/lib/format';
+import { canViewSection } from '@/lib/permissions';
+import { downloadErpPdfReport } from '@/lib/pdf-reports';
+import { CollapsibleSection } from './CollapsibleSection';
+import { MultiSelectFilter } from './MultiSelectFilter';
+import { PdfExportButton } from './PdfExportButton';
 
 export function InventoryView({
   data,
   onRefresh,
+  permissions = { read: true, create: true, modify: true },
 }: {
   data: ErpSnapshot;
   onRefresh: () => Promise<void>;
+  permissions?: ModulePermissions;
 }) {
+  const [activeSubTab, setActiveSubTab] = useState<'acopios' | 'plano'>('acopios');
+  const [selectedMapZone, setSelectedMapZone] = useState<string | undefined>(undefined);
   const [search, setSearch] = useState('');
-  const [movementFilter, setMovementFilter] = useState<'todos' | MovementType>('todos');
+  const [zoneFilter, setZoneFilter] = useState<string[]>([]);
+  const [granulometryFilter, setGranulometryFilter] = useState<string[]>([]);
+  const [stockAlertFilter, setStockAlertFilter] = useState<string[]>([]);
+
+  const [movementTypesFilter, setMovementTypesFilter] = useState<string[]>([]);
+  const [movementStockpileFilter, setMovementStockpileFilter] = useState<string[]>([]);
+  const [mvDateFrom, setMvDateFrom] = useState('');
+  const [mvDateTo, setMvDateTo] = useState('');
+  const [mvSearch, setMvSearch] = useState('');
+
   const [chartMetric, setChartMetric] = useState<'m3' | 'tons'>('m3');
   const [showNewMovement, setShowNewMovement] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -42,7 +64,39 @@ export function InventoryView({
     notes: '',
   });
 
+  const stockpileZoneOptions = useMemo(() => {
+    const zones = Array.from(
+      new Set(data.stockpiles.map((s) => s.zone_location).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b, 'es'));
+    return zones.map((z) => ({ value: z, label: z }));
+  }, [data.stockpiles]);
+
+  const granulometryOptions = useMemo(() => {
+    const grans = Array.from(
+      new Set(data.stockpiles.map((s) => s.granulometry).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b, 'es'));
+    return grans.map((g) => ({ value: g, label: g }));
+  }, [data.stockpiles]);
+
+  const stockpileOptions = useMemo(
+    () =>
+      data.stockpiles.map((s) => ({
+        value: String(s.id),
+        label: `${s.code} · ${s.material_name}`,
+        sublabel: s.zone_location,
+      })),
+    [data.stockpiles],
+  );
+
   const filteredStockpiles = data.stockpiles.filter((sp) => {
+    if (zoneFilter.length > 0 && !zoneFilter.includes(sp.zone_location)) return false;
+    if (granulometryFilter.length > 0 && !granulometryFilter.includes(sp.granulometry)) {
+      return false;
+    }
+    if (stockAlertFilter.length > 0) {
+      const state = sp.current_tons <= sp.min_alert_tons ? 'bajo' : 'nominal';
+      if (!stockAlertFilter.includes(state)) return false;
+    }
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -53,9 +107,31 @@ export function InventoryView({
     );
   });
 
-  const filteredMovements = data.stockMovements.filter((mv) =>
-    movementFilter === 'todos' ? true : mv.movement_type === movementFilter,
-  );
+  const filteredMovements = data.stockMovements.filter((mv) => {
+    if (movementTypesFilter.length > 0 && !movementTypesFilter.includes(mv.movement_type)) {
+      return false;
+    }
+    if (
+      movementStockpileFilter.length > 0 &&
+      !movementStockpileFilter.includes(String(mv.stockpile_id))
+    ) {
+      return false;
+    }
+    if (mvDateFrom && mv.movement_date < mvDateFrom) return false;
+    if (mvDateTo && mv.movement_date > mvDateTo) return false;
+    const q = mvSearch.trim().toLowerCase();
+    if (q) {
+      const sp = data.stockpiles.find((s) => s.id === mv.stockpile_id);
+      const matches =
+        mv.reference_doc.toLowerCase().includes(q) ||
+        mv.destination_or_source.toLowerCase().includes(q) ||
+        mv.notes.toLowerCase().includes(q) ||
+        (sp?.code.toLowerCase().includes(q) ?? false) ||
+        (sp?.material_name.toLowerCase().includes(q) ?? false);
+      if (!matches) return false;
+    }
+    return true;
+  });
 
   const [mvSortField, setMvSortField] = useState<'movement_date' | 'movement_type' | 'reference_doc'>('movement_date');
   const [mvSortDir, setMvSortDir] = useState<'asc' | 'desc'>('desc');
@@ -133,94 +209,325 @@ export function InventoryView({
   }
 
   const totalFilteredTons = filteredStockpiles.reduce((acc, s) => acc + s.current_tons, 0);
-  const totalFilteredM3 = filteredStockpiles.reduce((acc, s) => acc + (s.current_m3 ?? 0), 0);
+  const totalFilteredM3 = filteredStockpiles.reduce((acc, s) => {
+    const d = s.density_t_m3 > 0 ? s.density_t_m3 : 1.6;
+    const m3 = Number.isFinite(s.current_m3) && s.current_m3 >= 0 ? s.current_m3 : s.current_tons / d;
+    return acc + m3;
+  }, 0);
+  const totalFilteredValue = filteredStockpiles.reduce(
+    (acc, s) => acc + s.current_tons * s.unit_price_eur,
+    0,
+  );
+
+  async function handleDownloadStockpilesPdf() {
+    const alertLabels = stockAlertFilter
+      .map((s) => (s === 'bajo' ? 'Bajo mínimo' : 'Nominal'))
+      .join(', ');
+
+    await downloadErpPdfReport({
+      settings: data.settings,
+      title: 'Listado de Acopios y Existencias de Áridos',
+      subtitle: 'Volumen geométrico, tonelaje calculado, densidad, capacidad y valoración económica',
+      fileName: 'informe_acopios_existencias',
+      orientation: 'landscape',
+      filters: [
+        { label: 'Zonas de Acopio', value: zoneFilter.join(', ') },
+        { label: 'Granulometrías', value: granulometryFilter.join(', ') },
+        { label: 'Estado', value: alertLabels },
+        { label: 'Búsqueda', value: search.trim() },
+      ],
+      stats: [
+        { label: 'Acopios Listados', value: String(filteredStockpiles.length) },
+        { label: 'Volumen Total', value: `${formatNumber(totalFilteredM3, 0)} m³` },
+        { label: 'Peso Total Calc.', value: `${formatNumber(totalFilteredTons, 0)} t` },
+        { label: 'Valoración PVP', value: formatCurrency(totalFilteredValue, 0) },
+      ],
+      columns: [
+        { header: 'Código', width: 20 },
+        { header: 'Material' },
+        { header: 'Granulom.', width: 22 },
+        { header: 'Zona de Acopio' },
+        { header: 'Volumen', align: 'right', width: 24 },
+        { header: 'Toneladas', align: 'right', width: 24 },
+        { header: 'Dens.', align: 'right', width: 16 },
+        { header: 'Ocup.', align: 'right', width: 16 },
+        { header: 'Coste / PVP', align: 'right', width: 28 },
+        { header: 'Estado', width: 22 },
+      ],
+      rows: filteredStockpiles.map((sp) => {
+        const density = sp.density_t_m3 > 0 ? sp.density_t_m3 : 1.6;
+        const volumeM3 =
+          Number.isFinite(sp.current_m3) && sp.current_m3 >= 0
+            ? sp.current_m3
+            : sp.current_tons / density;
+        const pct = Math.min(
+          100,
+          Math.round((sp.current_tons / Math.max(1, sp.max_capacity_tons)) * 100),
+        );
+        const isLow = sp.current_tons <= sp.min_alert_tons;
+        return [
+          sp.code,
+          sp.material_name,
+          sp.granulometry,
+          sp.zone_location,
+          `${formatNumber(volumeM3, 0)} m³`,
+          `${formatNumber(sp.current_tons, 0)} t`,
+          formatNumber(density, 2),
+          `${pct}%`,
+          `${formatCurrency(sp.unit_cost_eur, 2)} / ${formatCurrency(sp.unit_price_eur, 2)}`,
+          isLow ? 'Bajo mínimo' : 'Nominal',
+        ];
+      }),
+      totalsRow: [
+        `TOTAL (${filteredStockpiles.length})`,
+        '',
+        '',
+        '',
+        `${formatNumber(totalFilteredM3, 0)} m³`,
+        `${formatNumber(totalFilteredTons, 0)} t`,
+        '',
+        '',
+        formatCurrency(totalFilteredValue, 0),
+        '',
+      ],
+    });
+  }
+
+  async function handleDownloadMovementsPdf() {
+    const typeLabels = movementTypesFilter
+      .map((t) => (t === 'entrada' ? 'Entradas' : t === 'salida' ? 'Salidas' : 'Ajustes'))
+      .join(', ');
+    const spLabels = movementStockpileFilter
+      .map((id) => {
+        const sp = data.stockpiles.find((s) => String(s.id) === id);
+        return sp ? `${sp.code} (${sp.material_name})` : id;
+      })
+      .join(', ');
+
+    let inTons = 0;
+    let outTons = 0;
+    let totalM3Abs = 0;
+    for (const mv of sortedMovements) {
+      const sp = data.stockpiles.find((s) => s.id === mv.stockpile_id);
+      const dens = sp && sp.density_t_m3 > 0 ? sp.density_t_m3 : 1.6;
+      totalM3Abs += mv.tons / dens;
+      if (mv.movement_type === 'entrada') inTons += mv.tons;
+      if (mv.movement_type === 'salida') outTons += mv.tons;
+    }
+
+    await downloadErpPdfReport({
+      settings: data.settings,
+      title: 'Histórico de Movimientos de Acopios',
+      subtitle: 'Trazabilidad de entradas, salidas por albarán y ajustes topográficos',
+      fileName: 'informe_movimientos_acopios',
+      orientation: 'landscape',
+      filters: [
+        { label: 'Tipo Movimiento', value: typeLabels },
+        { label: 'Acopios', value: spLabels },
+        {
+          label: 'Periodo',
+          value:
+            mvDateFrom || mvDateTo
+              ? `${mvDateFrom ? formatDateEs(mvDateFrom) : 'Inicio'} a ${mvDateTo ? formatDateEs(mvDateTo) : 'Actualidad'}`
+              : '',
+        },
+        { label: 'Búsqueda', value: mvSearch.trim() },
+      ],
+      stats: [
+        { label: 'Movimientos', value: String(sortedMovements.length) },
+        { label: 'Entradas', value: `+${formatNumber(inTons, 1)} t` },
+        { label: 'Salidas', value: `-${formatNumber(outTons, 1)} t` },
+        { label: 'Balance Neto', value: `${formatNumber(inTons - outTons, 1)} t` },
+      ],
+      columns: [
+        { header: 'Fecha', width: 22 },
+        { header: 'Tipo', width: 20 },
+        { header: 'Acopio' },
+        { header: 'Documento', width: 32 },
+        { header: 'Origen / Destino' },
+        { header: 'Volumen (m³)', align: 'right', width: 24 },
+        { header: 'Toneladas (t)', align: 'right', width: 24 },
+      ],
+      rows: sortedMovements.map((mv) => {
+        const sp = data.stockpiles.find((s) => s.id === mv.stockpile_id);
+        const dens = sp && sp.density_t_m3 > 0 ? sp.density_t_m3 : 1.6;
+        const mvM3 = mv.tons / dens;
+        const sign = mv.movement_type === 'salida' ? '-' : '+';
+        const typeLabel =
+          mv.movement_type === 'entrada'
+            ? 'Entrada'
+            : mv.movement_type === 'salida'
+              ? 'Salida'
+              : 'Ajuste';
+        return [
+          formatDateEs(mv.movement_date),
+          typeLabel,
+          sp ? `${sp.code} · ${sp.material_name}` : `Acopio #${mv.stockpile_id}`,
+          mv.reference_doc,
+          mv.notes ? `${mv.destination_or_source} (${mv.notes})` : mv.destination_or_source,
+          `${sign}${formatNumber(mvM3, 1)} m³`,
+          `${sign}${formatNumber(mv.tons, 1)} t`,
+        ];
+      }),
+      totalsRow: [
+        `TOTAL (${sortedMovements.length})`,
+        '',
+        '',
+        '',
+        `Entradas: +${formatNumber(inTons, 1)} t · Salidas: -${formatNumber(outTons, 1)} t`,
+        `${formatNumber(totalM3Abs, 1)} m³`,
+        `${formatNumber(inTons - outTons, 1)} t`,
+      ],
+    });
+  }
+
+  const totalStockpileZoneMaps =
+    data.settings?.inventory?.stockpile_zones?.length ??
+    data.settings?.inventory?.stockpile_zone_maps?.length ??
+    0;
+
+  const showStockpileMatrix = canViewSection(permissions, 'zonas_acopio_matriz');
+  const showPlanoAcopios = canViewSection(permissions, 'plano_acopios');
+  const showChart = canViewSection(permissions, 'grafica_existencias');
+  const showCards = canViewSection(permissions, 'fichas_acopios');
+  const showMovements = canViewSection(permissions, 'registro_movimientos');
+
+  const hasAcopiosTabContent =
+    showStockpileMatrix || showChart || showCards || showMovements;
+  const hasAnyVisibleSection = hasAcopiosTabContent || showPlanoAcopios;
+
+  const effectiveSubTab: 'acopios' | 'plano' =
+    activeSubTab === 'plano' && showPlanoAcopios
+      ? 'plano'
+      : hasAcopiosTabContent
+        ? 'acopios'
+        : 'plano';
 
   return (
     <div className="space-y-6">
-      {/* Toolbar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white border border-slate-200 rounded-lg p-4">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-          <div className="relative flex-1 max-w-md">
-            <Search
-              className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar acopio por código, árido, granulometría o zona..."
-              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600"
-            />
-          </div>
-          <div className="flex items-center gap-3 text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
-            <span>
-              Volumen: <strong className="text-slate-900">{formatNumber(totalFilteredM3, 0)} m³</strong>
-            </span>
-            <span aria-hidden="true" className="text-slate-300">|</span>
-            <span>
-              Peso calc.: <strong className="text-slate-900">{formatNumber(totalFilteredTons, 0)} t</strong>
-            </span>
-          </div>
+      {!hasAnyVisibleSection && (
+        <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-slate-500">
+          No hay secciones visibles habilitadas para tu perfil en Acopios e Inventario.
         </div>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setErrorMsg('');
-              setShowNewMovement(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-600 text-white rounded-md hover:bg-amber-700 shadow-xs transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Registrar Movimiento</span>
-          </button>
+      )}
+
+      {/* Primera sección: Matriz de 1 fila con fotos de zonas de acopio y sus acopios */}
+      {effectiveSubTab === 'acopios' && showStockpileMatrix && (
+        <StockpileZonesRowMatrix
+          data={data}
+          onOpenStockpileMap={
+            showPlanoAcopios
+              ? (zoneName) => {
+                  setSelectedMapZone(zoneName);
+                  setActiveSubTab('plano');
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {/* Sub-tab Switcher: Acopios vs Plano de Zonas de Acopio */}
+      {hasAnyVisibleSection && (
+      <div className="bg-slate-900 border-l-4 border-amber-500 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-white">
+            Gestión de Inventario y Plano Visual de Zonas de Acopio
+          </h2>
+          <p className="text-xs text-slate-300 mt-0.5">
+            Consulte existencias, movimientos y visualice todas las zonas de acopio con zoom y pantalla completa
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-1.5 bg-slate-800 p-1 rounded-md border border-slate-700 self-start sm:self-auto">
+          {hasAcopiosTabContent && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('acopios')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                effectiveSubTab === 'acopios'
+                  ? 'bg-amber-400 text-slate-950 font-bold shadow-xs'
+                  : 'text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Acopios y Movimientos</span>
+            </button>
+          )}
+          {showPlanoAcopios && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('plano')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                effectiveSubTab === 'plano'
+                  ? 'bg-amber-400 text-slate-950 font-bold shadow-xs'
+                  : 'text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Plano de Zonas de Acopio</span>
+              {totalStockpileZoneMaps > 0 && (
+                <span
+                  className={`ml-0.5 px-1.5 py-0 rounded font-mono text-[10px] ${
+                    effectiveSubTab === 'plano'
+                      ? 'bg-slate-950/15 text-slate-950'
+                      : 'bg-slate-700 text-amber-300'
+                  }`}
+                >
+                  {totalStockpileZoneMaps}
+                </span>
+              )}
+            </button>
+          )}
         </div>
       </div>
+      )}
 
-      {/* Vertical Column Bar Chart for All Stockpiles */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden space-y-5">
-        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <BarChart3 className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <span>Gráfica de Existencias por Acopio (Barras Verticales)</span>
-            </h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Comparativa de todos los acopios ({data.stockpiles.length}) con columnas verticales y código de color individual
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-300 font-medium hidden sm:inline">Ver por:</span>
-            <div className="inline-flex items-center p-1 bg-slate-950/80 border border-slate-800 rounded-md">
-              <button
-                type="button"
-                onClick={() => setChartMetric('m3')}
-                className={`px-3 py-1 text-xs font-bold rounded transition-colors whitespace-nowrap ${
-                  chartMetric === 'm3'
-                    ? 'bg-amber-500 text-slate-950 shadow-xs'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Volumen (m³)
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartMetric('tons')}
-                className={`px-3 py-1 text-xs font-bold rounded transition-colors whitespace-nowrap ${
-                  chartMetric === 'tons'
-                    ? 'bg-amber-500 text-slate-950 shadow-xs'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Toneladas (t)
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="p-5 pt-0 space-y-5">
+      {!hasAnyVisibleSection ? null : effectiveSubTab === 'plano' ? (
+        <StockpileZoneMapBoard
+          data={data}
+          onRefresh={onRefresh}
+          canEditZones={false}
+          initialZoneName={selectedMapZone}
+        />
+      ) : (
+        <>
+          {/* Vertical Column Bar Chart for All Stockpiles */}
+          {showChart && (
+            <CollapsibleSection
+              title="Gráfica de Existencias por Acopio (Barras Verticales)"
+              subtitle={`Comparativa de todos los acopios (${data.stockpiles.length}) con columnas verticales y código de color individual`}
+              icon={<BarChart3 className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+              headerActions={
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-300 font-medium hidden sm:inline">Ver por:</span>
+                  <div className="inline-flex items-center p-1 bg-slate-950/80 border border-slate-800 rounded-md">
+                    <button
+                      type="button"
+                      onClick={() => setChartMetric('m3')}
+                      className={`px-3 py-1 text-xs font-bold rounded transition-colors whitespace-nowrap ${
+                        chartMetric === 'm3'
+                          ? 'bg-amber-500 text-slate-950 shadow-xs'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Volumen (m³)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setChartMetric('tons')}
+                      className={`px-3 py-1 text-xs font-bold rounded transition-colors whitespace-nowrap ${
+                        chartMetric === 'tons'
+                          ? 'bg-amber-500 text-slate-950 shadow-xs'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Toneladas (t)
+                    </button>
+                  </div>
+                </div>
+              }
+              defaultOpen={false}
+              contentClassName="p-5 space-y-5"
+            >
           {/* Global Summary Badge */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 bg-slate-50 border border-slate-200 rounded-md text-xs">
           <div className="flex items-center gap-4 text-slate-600">
@@ -478,31 +785,124 @@ export function InventoryView({
             </div>
           );
         })()}
-        </div>
-      </section>
+        </CollapsibleSection>
+      )}
 
-      {/* Stockpiles Section Header */}
-      <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 rounded-lg px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
-        <div>
-          <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <Layers className="h-5 w-5 text-amber-400" aria-hidden="true" />
-            <span>Fichas Individuales de Acopios y Precios</span>
-          </h2>
-          <p className="text-xs text-slate-300 mt-0.5">
-            Volumen geométrico en m³, peso calculado según densidad aparente y margen económico
-          </p>
-        </div>
-        <div className="text-xs font-mono font-semibold text-amber-400 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-md self-start sm:self-auto">
-          {filteredStockpiles.length} acopios listados
-        </div>
-      </div>
+      {/* Stockpiles Section Header & Grid */}
+      {showCards && (
+        <CollapsibleSection
+          title="Fichas Individuales de Acopios y Precios"
+          subtitle="Volumen geométrico en m³, peso calculado según densidad aparente y margen económico"
+          icon={<Layers className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+          badge={`${filteredStockpiles.length} acopios · ${formatNumber(totalFilteredTons, 0)} t`}
+          headerActions={
+            <>
+              <PdfExportButton
+                onExport={handleDownloadStockpilesPdf}
+                label="Descargar PDF"
+                theme="dark"
+              />
+              {permissions.create && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg('');
+                    setShowNewMovement(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-400 text-slate-950 rounded-md hover:bg-amber-300 shadow-xs transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Registrar Movimiento</span>
+                </button>
+              )}
+            </>
+          }
+          defaultOpen={false}
+          contentClassName="p-5 space-y-4 bg-slate-50/50 rounded-b-lg"
+        >
+          {/* Multi-Select Filter Bar for Stockpiles */}
+          <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search
+                  className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Buscar acopio por código, árido, granulometría o zona..."
+                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600"
+                />
+              </div>
 
-      {/* Stockpiles Grid */}
-      {filteredStockpiles.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-lg p-10 text-center text-sm text-slate-500">
-          No hay acopios que coincidan con la búsqueda.
-        </div>
-      ) : (
+              <div className="flex items-center gap-3 text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
+                <span>
+                  Volumen: <strong className="text-slate-900">{formatNumber(totalFilteredM3, 0)} m³</strong>
+                </span>
+                <span aria-hidden="true" className="text-slate-300">|</span>
+                <span>
+                  Peso calc.: <strong className="text-slate-900">{formatNumber(totalFilteredTons, 0)} t</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
+              <MultiSelectFilter
+                options={stockpileZoneOptions}
+                selected={zoneFilter}
+                onChange={setZoneFilter}
+                allLabel="Todas las zonas de acopio"
+                ariaLabel="Filtrar acopios por zonas"
+                className="w-full sm:w-56"
+              />
+              <MultiSelectFilter
+                options={granulometryOptions}
+                selected={granulometryFilter}
+                onChange={setGranulometryFilter}
+                allLabel="Todas las granulometrías"
+                ariaLabel="Filtrar acopios por granulometría"
+                className="w-full sm:w-52"
+              />
+              <MultiSelectFilter
+                options={[
+                  { value: 'nominal', label: 'Nivel Nominal' },
+                  { value: 'bajo', label: 'Bajo mínimo (Alerta)' },
+                ]}
+                selected={stockAlertFilter}
+                onChange={setStockAlertFilter}
+                allLabel="Todos los estados"
+                ariaLabel="Filtrar acopios por estado"
+                className="w-full sm:w-48"
+              />
+              {(zoneFilter.length > 0 ||
+                granulometryFilter.length > 0 ||
+                stockAlertFilter.length > 0 ||
+                search.trim()) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZoneFilter([]);
+                    setGranulometryFilter([]);
+                    setStockAlertFilter([]);
+                    setSearch('');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Limpiar filtros</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Stockpiles Grid */}
+          {filteredStockpiles.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-lg p-10 text-center text-sm text-slate-500">
+              No hay acopios que coincidan con la búsqueda.
+            </div>
+          ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredStockpiles.map((sp) => {
             const pct = Math.min(
@@ -600,42 +1000,111 @@ export function InventoryView({
             );
           })}
         </div>
+          )}
+        </CollapsibleSection>
       )}
 
       {/* Movements Table */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="bg-slate-900 border-l-4 border-amber-500 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 text-white">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <ArrowDownLeft className="h-5 w-5 text-amber-400" aria-hidden="true" />
-              <span>Registro de Entradas, Salidas y Ajustes</span>
-            </h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Trazabilidad de pesajes en báscula y partes de planta
-            </p>
+      {showMovements && (
+        <CollapsibleSection
+          title="Registro de Entradas, Salidas y Ajustes"
+          subtitle="Trazabilidad de pesajes en báscula y partes de planta"
+          icon={<ArrowDownLeft className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+          badge={`${sortedMovements.length} registros`}
+          headerActions={
+            <>
+              <PdfExportButton
+                onExport={handleDownloadMovementsPdf}
+                label="Descargar PDF"
+                theme="dark"
+              />
+              {!showCards && permissions.create && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg('');
+                    setShowNewMovement(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-amber-400 text-slate-950 rounded-md hover:bg-amber-300 shadow-xs transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Registrar Movimiento</span>
+                </button>
+              )}
+            </>
+          }
+          defaultOpen={false}
+        >
+
+        {/* Multi-Select Filter Bar for Movements */}
+        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center gap-2.5">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search
+              className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={mvSearch}
+              onChange={(e) => setMvSearch(e.target.value)}
+              placeholder="Buscar documento, cliente, acopio..."
+              className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600"
+            />
           </div>
-          <div className="flex items-center gap-1 p-1 bg-slate-950/80 border border-slate-800 rounded-md self-start sm:self-auto">
-            {(['todos', 'entrada', 'salida', 'ajuste'] as const).map((type) => (
-              <button
-                key={type}
-                type="button"
-                onClick={() => setMovementFilter(type)}
-                className={`px-3 py-1.5 text-xs font-bold rounded transition-colors whitespace-nowrap shrink-0 ${
-                  movementFilter === type
-                    ? 'bg-amber-500 text-slate-950 shadow-xs'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {type === 'todos'
-                  ? 'Todos'
-                  : type === 'entrada'
-                    ? 'Entradas'
-                    : type === 'salida'
-                      ? 'Salidas'
-                      : 'Ajustes'}
-              </button>
-            ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 flex-[2]">
+            <MultiSelectFilter
+              options={[
+                { value: 'entrada', label: 'Entradas' },
+                { value: 'salida', label: 'Salidas' },
+                { value: 'ajuste', label: 'Ajustes' },
+              ]}
+              selected={movementTypesFilter}
+              onChange={setMovementTypesFilter}
+              allLabel="Todos los tipos"
+              ariaLabel="Filtrar movimientos por tipo"
+            />
+            <MultiSelectFilter
+              options={stockpileOptions}
+              selected={movementStockpileFilter}
+              onChange={setMovementStockpileFilter}
+              allLabel="Todos los acopios"
+              ariaLabel="Filtrar movimientos por acopio"
+            />
+            <input
+              type="date"
+              value={mvDateFrom}
+              onChange={(e) => setMvDateFrom(e.target.value)}
+              aria-label="Movimientos desde fecha"
+              className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-md font-mono"
+            />
+            <input
+              type="date"
+              value={mvDateTo}
+              onChange={(e) => setMvDateTo(e.target.value)}
+              aria-label="Movimientos hasta fecha"
+              className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-md font-mono"
+            />
           </div>
+          {(movementTypesFilter.length > 0 ||
+            movementStockpileFilter.length > 0 ||
+            mvDateFrom ||
+            mvDateTo ||
+            mvSearch.trim()) && (
+            <button
+              type="button"
+              onClick={() => {
+                setMovementTypesFilter([]);
+                setMovementStockpileFilter([]);
+                setMvDateFrom('');
+                setMvDateTo('');
+                setMvSearch('');
+              }}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 bg-white rounded-md whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Limpiar</span>
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -720,7 +1189,8 @@ export function InventoryView({
             </tbody>
           </table>
         </div>
-      </section>
+      </CollapsibleSection>
+      )}
 
       {/* Modal: New Movement */}
       {showNewMovement && (
@@ -874,6 +1344,8 @@ export function InventoryView({
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -12,7 +12,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'Fichaje Móvil Trabajadores | CanteraGestión',
+  title: 'Fichaje Móvil Trabajadores | MINETRACE',
   description:
     'Portal móvil de acceso único para que cada trabajador registre sus jornadas, zonas trabajadas y equipos utilizados y consulte su historial.',
 };

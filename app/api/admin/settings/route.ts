@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getErpUserFromRequest } from '@/lib/auth';
-import { updateErpSettings } from '@/lib/db';
+import { getErpSettings, updateErpSettings } from '@/lib/db';
 import {
   assertValidEnum,
   sanitizeImageUrl,
@@ -9,7 +9,9 @@ import {
   sanitizeRoleCode,
   sanitizeText,
 } from '@/lib/validation';
+import { DEFAULT_APP_LOGO_URL, DEFAULT_APP_NAME } from '@/lib/brand';
 import { DEFAULT_ERP_SETTINGS } from '@/lib/seed-data';
+import { sanitizeRolePermissions, sanitizeUserPermissions } from '@/lib/permissions';
 import type { ErpSettings, SmtpEncryption, WorkerRoleConfig } from '@/lib/types';
 
 function sanitizeStringArray(raw: unknown, maxLen = 100): string[] {
@@ -69,9 +71,12 @@ export async function PUT(req: NextRequest) {
       ),
     );
 
+    const existingSettings = await getErpSettings();
+
     const clean: ErpSettings = {
       general: {
-        company_name: sanitizeText(body.general?.company_name, 140) || 'CanteraGestión',
+        company_name: sanitizeText(body.general?.company_name, 140) || DEFAULT_APP_NAME,
+        company_logo_url: sanitizeImageUrl(body.general?.company_logo_url),
         quarry_cif: sanitizeText(body.general?.quarry_cif, 32).toUpperCase(),
         address: sanitizeText(body.general?.address, 180),
         phone: sanitizeText(body.general?.phone, 40),
@@ -84,10 +89,11 @@ export async function PUT(req: NextRequest) {
           body.general?.worker_labores ?? DEFAULT_ERP_SETTINGS.general.worker_labores,
           100,
         ),
+        work_center_maps: existingSettings.general.work_center_maps ?? [],
       },
       app_config: {
-        app_name: sanitizeText(body.app_config?.app_name, 80) || 'CanteraGestión',
-        logo_url: sanitizeImageUrl(body.app_config?.logo_url),
+        app_name: sanitizeText(body.app_config?.app_name, 80) || DEFAULT_APP_NAME,
+        logo_url: sanitizeImageUrl(body.app_config?.logo_url) || DEFAULT_APP_LOGO_URL,
         sql: {
           host: sanitizeText(body.app_config?.sql?.host, 180) || 'localhost',
           port: Math.max(1, Math.min(65535, sanitizeInt(body.app_config?.sql?.port, 3306))),
@@ -105,7 +111,7 @@ export async function PUT(req: NextRequest) {
             'tls',
           ),
           user: sanitizeText(body.app_config?.smtp?.user, 140),
-          from_name: sanitizeText(body.app_config?.smtp?.from_name, 120) || 'CanteraGestión ERP',
+          from_name: sanitizeText(body.app_config?.smtp?.from_name, 120) || 'MINETRACE ERP',
           from_email: sanitizeText(body.app_config?.smtp?.from_email, 140),
           alerts_recipient_email: sanitizeText(
             body.app_config?.smtp?.alerts_recipient_email,
@@ -121,6 +127,13 @@ export async function PUT(req: NextRequest) {
         ),
         require_reference_doc: Boolean(body.inventory?.require_reference_doc),
         material_categories: sanitizeStringArray(body.inventory?.material_categories, 100),
+        stockpile_zones: sanitizeStringArray(
+          body.inventory?.stockpile_zones ??
+            existingSettings.inventory.stockpile_zones ??
+            DEFAULT_ERP_SETTINGS.inventory.stockpile_zones,
+          120,
+        ),
+        stockpile_zone_maps: existingSettings.inventory.stockpile_zone_maps ?? [],
       },
       machinery: {
         target_cost_per_ton_eur: sanitizePositiveNumber(
@@ -168,6 +181,14 @@ export async function PUT(req: NextRequest) {
         allow_worker_manual_hours: Boolean(body.presence?.allow_worker_manual_hours),
         require_zone_and_equipment: Boolean(body.presence?.require_zone_and_equipment),
       },
+      role_permissions:
+        body.role_permissions !== undefined
+          ? sanitizeRolePermissions(body.role_permissions)
+          : sanitizeRolePermissions(existingSettings.role_permissions),
+      user_permissions:
+        body.user_permissions !== undefined
+          ? sanitizeUserPermissions(body.user_permissions, body.role_permissions ?? existingSettings.role_permissions)
+          : sanitizeUserPermissions(existingSettings.user_permissions, existingSettings.role_permissions),
     };
 
     const updated = await updateErpSettings(clean);

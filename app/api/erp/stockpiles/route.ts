@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getErpUserFromRequest } from '@/lib/auth';
+import { authorizeAnyErpModule, authorizeErpModule } from '@/lib/auth-rbac';
 import { createStockpile, deleteStockpile, updateStockpile } from '@/lib/db';
 import { sanitizeInt, sanitizePositiveNumber, sanitizeText } from '@/lib/validation';
 
 export async function POST(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador', 'encargado']);
+  const session = await authorizeAnyErpModule(req, [
+    { moduleId: 'administracion', action: 'create' },
+    { moduleId: 'inventario', action: 'create' },
+  ]);
   if (!session) {
     return NextResponse.json(
-      { error: 'Permisos insuficientes para crear acopios.' },
+      { error: 'Tu rol no tiene permiso para crear acopios.' },
       { status: 403 },
     );
   }
@@ -64,10 +67,13 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador']);
+  const session = await authorizeAnyErpModule(req, [
+    { moduleId: 'inventario', action: 'modify' },
+    { moduleId: 'administracion', action: 'modify' },
+  ]);
   if (!session) {
     return NextResponse.json(
-      { error: 'Solo el administrador puede editar los parámetros del acopio.' },
+      { error: 'Tu rol no tiene permiso para modificar parámetros del acopio.' },
       { status: 403 },
     );
   }
@@ -127,10 +133,10 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador']);
+  const session = await authorizeErpModule(req, 'administracion', 'modify');
   if (!session) {
     return NextResponse.json(
-      { error: 'Solo el administrador puede eliminar acopios.' },
+      { error: 'Permisos insuficientes para eliminar acopios.' },
       { status: 403 },
     );
   }

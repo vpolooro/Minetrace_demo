@@ -44,6 +44,7 @@ import {
   getConfiguredWorkerRoles,
   getWorkerRoleLabel,
 } from '@/lib/format';
+import { BrandLogo, BrandWordmark } from './BrandMark';
 
 interface DirectoryInfo {
   storageEngine: 'mariadb' | 'local-preview';
@@ -55,7 +56,7 @@ interface DirectoryInfo {
 }
 
 type MobileTab = 'fichar' | 'historial' | 'perfil';
-type FleetQuickFilter = 'todos' | 'maquinaria' | 'camion' | 'vehiculos';
+type FleetQuickFilter = 'todos' | 'maquinaria' | 'camion' | 'vehiculos' | 'externos';
 
 const PAUSE_PRESETS = [0, 15, 30, 45, 60];
 
@@ -95,6 +96,7 @@ function matchesFleetFilter(category: FleetCategory, filter: FleetQuickFilter): 
   if (filter === 'todos') return true;
   if (filter === 'maquinaria') return category === 'maquina';
   if (filter === 'camion') return category === 'camion';
+  if (filter === 'externos') return category === 'alquiler' || category === 'contrata';
   return category === 'furgoneta' || category === 'coche';
 }
 
@@ -616,21 +618,19 @@ export function WorkerPortalClient({
         <header className="bg-slate-900 text-white border-b border-slate-800">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
             <div className="flex items-center gap-2.5 min-w-0">
-              {directory.appLogoUrl ? (
-                <img
-                  src={directory.appLogoUrl}
-                  alt={directory.appName || directory.companyName}
-                  referrerPolicy="no-referrer"
-                  className="h-8 max-w-[130px] object-contain shrink-0"
-                />
-              ) : (
-                <div className="h-8 w-8 rounded-lg bg-amber-600 flex items-center justify-center shrink-0">
-                  <ClipboardClock className="h-4 w-4 text-white" aria-hidden="true" />
+              <BrandLogo
+                src={directory.appLogoUrl}
+                alt={directory.appName || 'MINETRACE'}
+                className="h-8 w-auto max-w-[56px] object-contain shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-sm sm:text-base leading-tight truncate">
+                  <BrandWordmark name={directory.appName} theme="dark" />
                 </div>
-              )}
-              <span className="font-display text-sm sm:text-base font-bold tracking-tight whitespace-nowrap truncate">
-                {directory.companyName}
-              </span>
+                <div className="text-[11px] text-slate-400 truncate leading-tight">
+                  {directory.companyName}
+                </div>
+              </div>
             </div>
 
             <Link
@@ -1142,14 +1142,11 @@ export function WorkerPortalClient({
       <header className="md:sticky md:top-0 z-30 bg-slate-900 text-white border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            {settings.app_config?.logo_url ? (
-              <img
-                src={settings.app_config.logo_url}
-                alt={settings.general.company_name}
-                referrerPolicy="no-referrer"
-                className="h-8 max-w-[96px] object-contain shrink-0"
-              />
-            ) : null}
+            <BrandLogo
+              src={settings.app_config?.logo_url}
+              alt={settings.app_config?.app_name || 'MINETRACE'}
+              className="h-8 w-auto max-w-[56px] object-contain shrink-0"
+            />
             <div className="h-11 w-8 rounded-lg border border-slate-700 bg-amber-600 font-display font-bold text-xs text-white overflow-hidden flex items-center justify-center shrink-0">
               {worker.photo_url ? (
                 <img
@@ -1163,8 +1160,10 @@ export function WorkerPortalClient({
               )}
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] font-semibold text-amber-400 truncate">
-                {settings.general.company_name}
+              <div className="flex items-center gap-1.5 text-[11px] truncate">
+                <BrandWordmark name={settings.app_config?.app_name} theme="dark" className="text-xs shrink-0" />
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="font-medium text-slate-300 truncate">{settings.general.company_name}</span>
               </div>
               <h1 className="font-display text-sm sm:text-base font-bold tracking-tight truncate leading-tight">
                 {worker.full_name}
@@ -1757,6 +1756,7 @@ export function WorkerPortalClient({
                       { id: 'maquinaria', label: 'Maquinaria' },
                       { id: 'camion', label: 'Camiones' },
                       { id: 'vehiculos', label: 'Furgonetas / Coches' },
+                      { id: 'externos', label: 'Alquiler / Contrata' },
                     ] as { id: FleetQuickFilter; label: string }[]
                   ).map((f) => (
                     <button
@@ -2277,18 +2277,18 @@ export function WorkerPortalClient({
                 )}
               </div>
               <div className="min-w-0 flex-1 space-y-1">
-                {settings.app_config?.logo_url ? (
-                  <img
-                    src={settings.app_config.logo_url}
-                    alt={settings.app_config.app_name || settings.general.company_name}
-                    referrerPolicy="no-referrer"
-                    className="h-5 max-w-[120px] object-contain"
+                <div className="flex items-center gap-1.5">
+                  <BrandLogo
+                    src={settings.app_config?.logo_url}
+                    alt={settings.app_config?.app_name || 'MINETRACE'}
+                    className="h-5 w-auto max-w-[44px] object-contain shrink-0"
                   />
-                ) : (
-                  <div className="text-[11px] font-semibold text-amber-700 truncate">
-                    {settings.general.company_name}
-                  </div>
-                )}
+                  <BrandWordmark
+                    name={settings.app_config?.app_name}
+                    theme="light"
+                    className="text-xs shrink-0"
+                  />
+                </div>
                 <h2 className="text-base font-bold text-slate-900 truncate">
                   {worker.full_name}
                 </h2>

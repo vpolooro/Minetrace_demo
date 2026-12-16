@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getErpUserFromRequest } from '@/lib/auth';
+import { authorizeAnyErpModule, authorizeErpModule } from '@/lib/auth-rbac';
 import {
   createComplianceDeadline,
   deleteComplianceDeadline,
@@ -25,10 +25,10 @@ const DEADLINE_TYPES = [
 ] as const;
 
 export async function POST(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador', 'encargado']);
+  const session = await authorizeErpModule(req, 'flota', 'create');
   if (!session) {
     return NextResponse.json(
-      { error: 'Permisos insuficientes para registrar plazos.' },
+      { error: 'Tu rol no tiene permiso para registrar plazos y vencimientos.' },
       { status: 403 },
     );
   }
@@ -66,10 +66,13 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador', 'encargado']);
+  const session = await authorizeAnyErpModule(req, [
+    { moduleId: 'flota', action: 'modify' },
+    { moduleId: 'administracion', action: 'modify' },
+  ]);
   if (!session) {
     return NextResponse.json(
-      { error: 'Permisos insuficientes para renovar vencimientos.' },
+      { error: 'Tu rol no tiene permiso para renovar o editar vencimientos.' },
       { status: 403 },
     );
   }
@@ -127,10 +130,10 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const session = getErpUserFromRequest(req, ['administrador']);
+  const session = await authorizeErpModule(req, 'administracion', 'modify');
   if (!session) {
     return NextResponse.json(
-      { error: 'Solo el administrador puede eliminar plazos y vencimientos.' },
+      { error: 'Permisos insuficientes para eliminar plazos y vencimientos.' },
       { status: 403 },
     );
   }

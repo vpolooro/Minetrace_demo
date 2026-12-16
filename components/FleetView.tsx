@@ -1,65 +1,75 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Plus,
+  Briefcase,
+  CalendarRange,
+  Check,
+  RotateCcw,
   Search,
   Truck,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
   ErpSnapshot,
-  FleetCategory,
   FleetStatus,
   FleetUnit,
-  FuelType,
 } from '@/lib/types';
-import { erpFetch } from '@/lib/client-auth';
 import {
   CATEGORY_LABELS,
+  CONTRACT_BILLING_LABELS,
   formatCurrency,
+  formatDateEs,
   formatNumber,
   getDeadlineSeverity,
 } from '@/lib/format';
+import { downloadErpPdfReport } from '@/lib/pdf-reports';
+import { CollapsibleSection } from './CollapsibleSection';
+import { MultiSelectFilter } from './MultiSelectFilter';
+import { PdfExportButton } from './PdfExportButton';
 import { FleetStatusText, VehiclePhoto } from './StatusIndicator';
+
+const FLEET_STATUS_LABELS: Record<FleetStatus, string> = {
+  operativo: 'Operativo',
+  mantenimiento: 'En mantenimiento',
+  averia: 'Avería',
+  baja: 'Baja',
+};
 
 export function FleetView({
   data,
   onSelectUnit,
-  onRefresh,
 }: {
   data: ErpSnapshot;
   onSelectUnit: (unit: FleetUnit) => void;
-  onRefresh: () => Promise<void>;
+  onRefresh?: () => Promise<void>;
 }) {
-  const [categoryFilter, setCategoryFilter] = useState<'todas' | FleetCategory>('todas');
+  const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string[]>([]);
+  const [zoneFilter, setZoneFilter] = useState<string[]>([]);
+  const [fuelFilter, setFuelFilter] = useState<string[]>([]);
   const [search, setSearch] = useState('');
-  const [showNewModal, setShowNewModal] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
 
-  const [form, setForm] = useState({
-    internal_code: '',
-    category: 'camion' as FleetCategory,
-    brand_model: '',
-    license_plate: '',
-    vin_chassis: '',
-    year: '2024',
-    assigned_driver: '',
-    quarry_zone: 'Frente Norte',
-    status: 'operativo' as FleetStatus,
-    current_km: '0',
-    current_hours: '0',
-    fuel_type: 'Gasóleo B' as FuelType,
-    acquisition_date: '2026-12-15',
-    image_url: '',
-    daily_notes: '',
-  });
+  const zoneOptions = useMemo(() => {
+    const zones = Array.from(
+      new Set(data.fleetUnits.map((u) => u.quarry_zone).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b, 'es'));
+    return zones.map((z) => ({ value: z, label: z }));
+  }, [data.fleetUnits]);
+
+  const fuelOptions = useMemo(() => {
+    const fuels = Array.from(
+      new Set(data.fleetUnits.map((u) => u.fuel_type).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b, 'es'));
+    return fuels.map((f) => ({ value: f, label: f }));
+  }, [data.fleetUnits]);
 
   const filteredUnits = data.fleetUnits.filter((u) => {
-    if (categoryFilter !== 'todas' && u.category !== categoryFilter) return false;
+    if (categoryFilter.length > 0 && !categoryFilter.includes(u.category)) return false;
+    if (statusFilter.length > 0 && !statusFilter.includes(u.status)) return false;
+    if (zoneFilter.length > 0 && !zoneFilter.includes(u.quarry_zone)) return false;
+    if (fuelFilter.length > 0 && !fuelFilter.includes(u.fuel_type)) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -67,154 +77,204 @@ export function FleetView({
       u.brand_model.toLowerCase().includes(q) ||
       u.license_plate.toLowerCase().includes(q) ||
       u.vin_chassis.toLowerCase().includes(q) ||
-      u.assigned_driver.toLowerCase().includes(q)
+      u.assigned_driver.toLowerCase().includes(q) ||
+      (u.contract_provider ?? '').toLowerCase().includes(q)
     );
   });
 
-  function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const maxW = 900;
-        const scale = Math.min(1, maxW / img.width);
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          setForm((prev) => ({
-            ...prev,
-            image_url: canvas.toDataURL('image/jpeg', 0.82),
-          }));
-        }
-      };
-      if (typeof reader.result === 'string') img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  }
+  const hasActiveFilters =
+    categoryFilter.length > 0 ||
+    statusFilter.length > 0 ||
+    zoneFilter.length > 0 ||
+    fuelFilter.length > 0 ||
+    Boolean(search.trim());
 
-  async function handleCreateUnit(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitting(true);
-    setErrorMsg('');
-    try {
-      const res = await erpFetch('/api/erp/fleet', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Error al registrar unidad');
-      setShowNewModal(false);
-      setForm({
-        internal_code: '',
-        category: 'camion',
-        brand_model: '',
-        license_plate: '',
-        vin_chassis: '',
-        year: '2024',
-        assigned_driver: '',
-        quarry_zone: 'Frente Norte',
-        status: 'operativo',
-        current_km: '0',
-        current_hours: '0',
-        fuel_type: 'Gasóleo B',
-        acquisition_date: '2026-12-15',
-        image_url: '',
-        daily_notes: '',
-      });
-      await onRefresh();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error inesperado');
-    } finally {
-      setSubmitting(false);
+  async function handleDownloadFleetPdf() {
+    const unitCosts = new Map<number, number>();
+    let totalCostAll = 0;
+    for (const u of filteredUnits) {
+      const mCost = data.maintenanceTasks
+        .filter((t) => t.unit_id === u.id)
+        .reduce((a, t) => a + t.parts_cost_eur + t.labor_cost_eur, 0);
+      const fCost = data.fuelMileageLogs
+        .filter((f) => f.unit_id === u.id)
+        .reduce((a, f) => a + f.total_fuel_cost_eur + f.other_expense_eur, 0);
+      const sum = mCost + fCost;
+      unitCosts.set(u.id, sum);
+      totalCostAll += sum;
     }
+
+    const activeCount = filteredUnits.filter((u) => u.status === 'operativo').length;
+    const maintCount = filteredUnits.filter(
+      (u) => u.status === 'mantenimiento' || u.status === 'averia',
+    ).length;
+
+    await downloadErpPdfReport({
+      settings: data.settings,
+      title: 'Listado de Parque de Vehículos y Maquinaria Móvil',
+      subtitle: 'Inventario técnico de flota, matrículas, asignación operativa y coste acumulado',
+      fileName: 'informe_flota_vehiculos',
+      orientation: 'landscape',
+      filters: [
+        {
+          label: 'Categorías',
+          value: categoryFilter
+            .map((c) => CATEGORY_LABELS[c as keyof typeof CATEGORY_LABELS] ?? c)
+            .join(', '),
+        },
+        {
+          label: 'Estados',
+          value: statusFilter
+            .map((s) => FLEET_STATUS_LABELS[s as FleetStatus] ?? s)
+            .join(', '),
+        },
+        { label: 'Zonas', value: zoneFilter.join(', ') },
+        { label: 'Combustible', value: fuelFilter.join(', ') },
+        { label: 'Búsqueda', value: search.trim() },
+      ],
+      stats: [
+        { label: 'Unidades Listadas', value: String(filteredUnits.length) },
+        { label: 'Operativas', value: String(activeCount) },
+        { label: 'Taller / Avería', value: String(maintCount) },
+        { label: 'Gasto Acumulado', value: formatCurrency(totalCostAll, 0) },
+      ],
+      columns: [
+        { header: 'Código', width: 20 },
+        { header: 'Categoría', width: 24 },
+        { header: 'Marca / Modelo' },
+        { header: 'Matrícula', width: 24 },
+        { header: 'Conductor / Prov.' },
+        { header: 'Zona' },
+        { header: 'Km / Horas', align: 'right', width: 28 },
+        { header: 'Estado', width: 24 },
+        { header: 'Gasto Acum.', align: 'right', width: 24 },
+      ],
+      rows: filteredUnits.map((u) => [
+        u.internal_code,
+        CATEGORY_LABELS[u.category],
+        u.brand_model,
+        u.license_plate,
+        u.contract_provider ? `${u.assigned_driver} (${u.contract_provider})` : u.assigned_driver,
+        u.quarry_zone,
+        `${formatNumber(u.current_km, 0)} km / ${formatNumber(u.current_hours, 0)} h`,
+        FLEET_STATUS_LABELS[u.status],
+        formatCurrency(unitCosts.get(u.id) ?? 0, 0),
+      ]),
+      totalsRow: [
+        `TOTAL (${filteredUnits.length})`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        formatCurrency(totalCostAll, 0),
+      ],
+    });
   }
 
   return (
     <div className="space-y-6">
-      {/* Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md overflow-x-auto">
-            {(
-              [
-                { id: 'todas', label: `Todas (${data.fleetUnits.length})` },
-                { id: 'coche', label: 'Coches' },
-                { id: 'furgoneta', label: 'Furgonetas' },
-                { id: 'camion', label: 'Camiones' },
-                { id: 'maquina', label: 'Máquinas' },
-              ] as const
-            ).map((cat) => (
+      <CollapsibleSection
+        title="Parque de Vehículos y Maquinaria Móvil"
+        subtitle="Ficha técnica por matrícula, bastidor, conductor asignado, zona y estado de operatividad"
+        icon={<Truck className="h-5 w-5 text-amber-400" aria-hidden="true" />}
+        badge={`${filteredUnits.length} unidades listadas`}
+        headerActions={
+          <PdfExportButton
+            onExport={handleDownloadFleetPdf}
+            label="Descargar PDF"
+            theme="dark"
+          />
+        }
+        defaultOpen={false}
+        contentClassName="p-5 space-y-5 bg-slate-50/50 rounded-b-lg"
+      >
+        {/* Toolbar with Multi-Select Filters */}
+        <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search
+                className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar matrícula, bastidor (VIN), modelo, conductor o proveedor..."
+                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600"
+              />
+            </div>
+            {hasActiveFilters && (
               <button
-                key={cat.id}
                 type="button"
-                onClick={() => setCategoryFilter(cat.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                  categoryFilter === cat.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                onClick={() => {
+                  setCategoryFilter([]);
+                  setStatusFilter([]);
+                  setZoneFilter([]);
+                  setFuelFilter([]);
+                  setSearch('');
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md whitespace-nowrap shrink-0"
               >
-                {cat.label}
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Limpiar filtros</span>
               </button>
-            ))}
+            )}
           </div>
 
-          <div className="relative flex-1 max-w-sm">
-            <Search
-              className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-              aria-hidden="true"
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
+            <MultiSelectFilter
+              options={[
+                { value: 'coche', label: 'Coches' },
+                { value: 'furgoneta', label: 'Furgonetas' },
+                { value: 'camion', label: 'Camiones' },
+                { value: 'maquina', label: 'Máquinas' },
+                { value: 'alquiler', label: 'Alquiler' },
+                { value: 'contrata', label: 'Contrata' },
+              ]}
+              selected={categoryFilter}
+              onChange={setCategoryFilter}
+              allLabel="Todas las categorías"
+              ariaLabel="Filtrar flota por categorías"
             />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar matrícula, bastidor (VIN), modelo..."
-              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600"
+            <MultiSelectFilter
+              options={[
+                { value: 'operativo', label: 'Operativo' },
+                { value: 'mantenimiento', label: 'En mantenimiento' },
+                { value: 'averia', label: 'Avería' },
+                { value: 'baja', label: 'Baja' },
+              ]}
+              selected={statusFilter}
+              onChange={setStatusFilter}
+              allLabel="Todos los estados"
+              ariaLabel="Filtrar flota por estado"
+            />
+            <MultiSelectFilter
+              options={zoneOptions}
+              selected={zoneFilter}
+              onChange={setZoneFilter}
+              allLabel="Todas las zonas"
+              ariaLabel="Filtrar flota por zona"
+            />
+            <MultiSelectFilter
+              options={fuelOptions}
+              selected={fuelFilter}
+              onChange={setFuelFilter}
+              allLabel="Todos los combustibles"
+              ariaLabel="Filtrar flota por combustible"
             />
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setErrorMsg('');
-            setShowNewModal(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0 self-start lg:self-auto shadow-xs"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Alta Vehículo / Máquina</span>
-        </button>
-      </div>
-
-      {/* Unified Fleet Cards Header */}
-      <div className="bg-slate-900 border-l-4 border-amber-500 border border-slate-800 rounded-lg px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
-        <div>
-          <h2 className="text-base font-semibold text-white flex items-center gap-2">
-            <Truck className="h-5 w-5 text-amber-400" aria-hidden="true" />
-            <span>Parque de Vehículos y Maquinaria Móvil</span>
-          </h2>
-          <p className="text-xs text-slate-300 mt-0.5">
-            Ficha técnica por matrícula, bastidor, conductor asignado, zona y estado de operatividad
-          </p>
-        </div>
-        <div className="text-xs font-mono font-medium text-slate-200 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-md self-start sm:self-auto">
-          {filteredUnits.length} unidades listadas
-        </div>
-      </div>
-
-      {/* Unified Fleet Cards Grid */}
-      {filteredUnits.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-lg p-10 text-center text-sm text-slate-500">
-          No se encontraron vehículos o máquinas con los filtros actuales.
-        </div>
-      ) : (
+        {/* Unified Fleet Cards Grid */}
+        {filteredUnits.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-lg p-10 text-center text-sm text-slate-500">
+            No se encontraron vehículos o máquinas con los filtros actuales.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {filteredUnits.map((unit) => {
             const unitTasks = data.maintenanceTasks.filter((t) => t.unit_id === unit.id);
@@ -248,8 +308,19 @@ export function FleetView({
 
                   <div className="p-5">
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                      <span className="font-mono font-medium text-slate-700">
-                        {unit.internal_code} · {CATEGORY_LABELS[unit.category]}
+                      <span className="font-mono font-medium text-slate-700 flex items-center gap-1.5 flex-wrap">
+                        <span>{unit.internal_code}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-sans font-semibold ${
+                            unit.category === 'alquiler'
+                              ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                              : unit.category === 'contrata'
+                                ? 'bg-violet-100 text-violet-800 border border-violet-200'
+                                : 'text-slate-600'
+                          }`}
+                        >
+                          {CATEGORY_LABELS[unit.category]}
+                        </span>
                       </span>
                       <FleetStatusText status={unit.status} />
                     </div>
@@ -266,6 +337,98 @@ export function FleetView({
                         Bastidor: <span className="text-slate-700">{unit.vin_chassis}</span>
                       </div>
                     </div>
+
+                    {(unit.category === 'alquiler' || unit.category === 'contrata') && (
+                      <div
+                        className={`mt-3 p-3 rounded-md border text-xs space-y-1.5 ${
+                          unit.category === 'alquiler'
+                            ? 'bg-sky-50/70 border-sky-200'
+                            : 'bg-violet-50/70 border-violet-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 flex items-center gap-1.5 truncate">
+                            {unit.category === 'alquiler' ? (
+                              <CalendarRange className="h-3.5 w-3.5 text-sky-700 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Briefcase className="h-3.5 w-3.5 text-violet-700 shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="truncate">
+                              {unit.contract_provider ||
+                                (unit.category === 'alquiler'
+                                  ? 'Contrato de alquiler'
+                                  : 'Contrato de contrata')}
+                            </span>
+                          </span>
+                          {unit.contract_rate_eur !== undefined && unit.contract_rate_eur > 0 && (
+                            <span className="font-mono font-bold text-slate-900 whitespace-nowrap shrink-0">
+                              {formatCurrency(unit.contract_rate_eur, 0)}{' '}
+                              {CONTRACT_BILLING_LABELS[unit.contract_billing_unit ?? 'mes']}
+                            </span>
+                          )}
+                        </div>
+                        {(unit.contract_start_date || unit.contract_end_date) && (
+                          <div className="font-mono text-[11px] text-slate-600">
+                            Período: {formatDateEs(unit.contract_start_date)} →{' '}
+                            {formatDateEs(unit.contract_end_date)}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px]">
+                          {unit.category === 'contrata' && (
+                            <>
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium ${
+                                  unit.includes_driver
+                                    ? 'bg-emerald-100/80 text-emerald-800'
+                                    : 'bg-white/80 text-slate-500 border border-slate-200'
+                                }`}
+                              >
+                                {unit.includes_driver ? (
+                                  <Check className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                  <X className="h-3 w-3" aria-hidden="true" />
+                                )}
+                                <span>Conductor</span>
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium ${
+                                  unit.includes_fuel
+                                    ? 'bg-emerald-100/80 text-emerald-800'
+                                    : 'bg-white/80 text-slate-500 border border-slate-200'
+                                }`}
+                              >
+                                {unit.includes_fuel ? (
+                                  <Check className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                  <X className="h-3 w-3" aria-hidden="true" />
+                                )}
+                                <span>Combustible</span>
+                              </span>
+                            </>
+                          )}
+                          {unit.category === 'alquiler' && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium bg-sky-100/80 text-sky-800">
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                              <span>Solo vehículo</span>
+                            </span>
+                          )}
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium ${
+                              unit.includes_repairs
+                                ? 'bg-emerald-100/80 text-emerald-800'
+                                : 'bg-white/80 text-slate-500 border border-slate-200'
+                            }`}
+                          >
+                            {unit.includes_repairs ? (
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                            ) : (
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            <span>Reparaciones</span>
+                          </span>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
                       <div>
@@ -329,251 +492,7 @@ export function FleetView({
           })}
         </div>
       )}
-
-      {/* Modal: Create Fleet Unit */}
-      {showNewModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-lg max-w-2xl w-full p-6 shadow-xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-              <h3 className="text-base font-semibold text-slate-900">
-                Alta en Ficha Unificada de Flota
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowNewModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
-                aria-label="Cerrar"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateUnit} className="mt-4 space-y-3.5">
-              {errorMsg && (
-                <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded">
-                  {errorMsg}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Código Interno
-                  </label>
-                  <input
-                    required
-                    value={form.internal_code}
-                    onChange={(e) => setForm({ ...form, internal_code: e.target.value })}
-                    placeholder="CAM-03"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Categoría
-                  </label>
-                  <select
-                    value={form.category}
-                    onChange={(e) =>
-                      setForm({ ...form, category: e.target.value as FleetCategory })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
-                  >
-                    <option value="coche">Coche</option>
-                    <option value="furgoneta">Furgoneta</option>
-                    <option value="camion">Camión</option>
-                    <option value="maquina">Máquina</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Año</label>
-                  <input
-                    type="number"
-                    min="1985"
-                    max="2035"
-                    value={form.year}
-                    onChange={(e) => setForm({ ...form, year: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Marca y Modelo
-                </label>
-                <input
-                  required
-                  value={form.brand_model}
-                  onChange={(e) => setForm({ ...form, brand_model: e.target.value })}
-                  placeholder="Mercedes-Benz Arocs 4148 Volquete 8x4"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Matrícula / Placa de Obra
-                  </label>
-                  <input
-                    required
-                    value={form.license_plate}
-                    onChange={(e) => setForm({ ...form, license_plate: e.target.value })}
-                    placeholder="5510-NRT"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Número de Bastidor (VIN)
-                  </label>
-                  <input
-                    required
-                    value={form.vin_chassis}
-                    onChange={(e) => setForm({ ...form, vin_chassis: e.target.value })}
-                    placeholder="WDB9642311L984210"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Conductor / Operador
-                  </label>
-                  <input
-                    value={form.assigned_driver}
-                    onChange={(e) => setForm({ ...form, assigned_driver: e.target.value })}
-                    placeholder="Luis Navarro"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Zona / Frente
-                  </label>
-                  <input
-                    value={form.quarry_zone}
-                    onChange={(e) => setForm({ ...form, quarry_zone: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Combustible
-                  </label>
-                  <select
-                    value={form.fuel_type}
-                    onChange={(e) =>
-                      setForm({ ...form, fuel_type: e.target.value as FuelType })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
-                  >
-                    <option value="Gasóleo B">Gasóleo B</option>
-                    <option value="Gasóleo A">Gasóleo A</option>
-                    <option value="Híbrido">Híbrido</option>
-                    <option value="Eléctrico">Eléctrico</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Kilómetros Iniciales
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={form.current_km}
-                    onChange={(e) => setForm({ ...form, current_km: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Horas Motor
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    value={form.current_hours}
-                    onChange={(e) => setForm({ ...form, current_hours: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Fecha de Alta
-                  </label>
-                  <input
-                    type="date"
-                    value={form.acquisition_date}
-                    onChange={(e) => setForm({ ...form, acquisition_date: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Imagen de la Unidad (Subir foto o URL)
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    value={form.image_url}
-                    onChange={(e) => setForm({ ...form, image_url: e.target.value })}
-                    placeholder="Opcional: se asignará foto de categoría si se deja vacío"
-                    className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-md"
-                  />
-                  <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium border border-slate-300 rounded-md bg-white hover:bg-slate-50 cursor-pointer whitespace-nowrap">
-                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Subir foto</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleImageUpload}
-                      className="sr-only"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Datos de Control Diario
-                </label>
-                <textarea
-                  rows={2}
-                  value={form.daily_notes}
-                  onChange={(e) => setForm({ ...form, daily_notes: e.target.value })}
-                  placeholder="Equipamiento, tarjeta de repostaje asignada o notas operativas"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowNewModal(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-4 py-2 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 disabled:opacity-60"
-                >
-                  {submitting ? 'Registrando...' : 'Dar de Alta Unidad'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      </CollapsibleSection>
     </div>
   );
 }
