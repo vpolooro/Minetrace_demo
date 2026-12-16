@@ -117,10 +117,12 @@ interface WorkZoneColumnItem {
 export function WorkZonesRowMatrix({
   data,
   title = 'Zonas de Trabajo Activas · Vista Zoom y Globos',
+  defaultOpen = false,
   onOpenZoneMap,
 }: {
   data: ErpSnapshot;
   title?: string;
+  defaultOpen?: boolean;
   onOpenZoneMap?: (zoneId: string, workCenter: string) => void;
 }) {
   const latestDate = useMemo(() => {
@@ -257,7 +259,7 @@ export function WorkZonesRowMatrix({
           </span>
         </div>
       }
-      defaultOpen={false}
+      defaultOpen={defaultOpen}
     >
       {/* Single-Row Matrix: 1 row × N columns (horizontal scroll if needed, never wraps) */}
       <div className="p-3 bg-slate-50/70 rounded-b-lg">

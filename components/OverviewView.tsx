@@ -134,6 +134,7 @@ export function OverviewView({
       {showZonesMatrix && (
         <WorkZonesRowMatrix
           data={data}
+          defaultOpen={true}
           onOpenZoneMap={() => onNavigate('presencia', 'plano')}
         />
       )}
