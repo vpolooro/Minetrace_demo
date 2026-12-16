@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ClipboardClock,
@@ -170,6 +170,15 @@ export function ErpWorkspace({
     currentUser.userId,
   );
 
+  const autoSyncEnabled = data.settings.app_config?.sql?.auto_sync !== false;
+  const onLogoutRef = useRef(onLogout);
+  const silentSyncInFlightRef = useRef(false);
+  const lastSilentSyncAtRef = useRef(0);
+
+  useEffect(() => {
+    onLogoutRef.current = onLogout;
+  }, [onLogout]);
+
   async function refreshSnapshot() {
     setRefreshing(true);
     setLoadError('');
@@ -177,10 +186,11 @@ export function ErpWorkspace({
       const res = await erpFetch('/api/erp/snapshot', { cache: 'no-store' });
       const json = await res.json();
       if (res.status === 401) {
-        onLogout();
+        onLogoutRef.current();
         return;
       }
       if (!res.ok) throw new Error(json.error || 'Error al sincronizar');
+      lastSilentSyncAtRef.current = Date.now();
       setData(json as ErpSnapshot);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Error de conexión');
@@ -188,6 +198,49 @@ export function ErpWorkspace({
       setRefreshing(false);
     }
   }
+
+  useEffect(() => {
+    if (!autoSyncEnabled) return;
+
+    async function runSilentSync() {
+      if (silentSyncInFlightRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastSilentSyncAtRef.current < 8000) return;
+      silentSyncInFlightRef.current = true;
+      try {
+        const res = await erpFetch('/api/erp/snapshot', { cache: 'no-store' });
+        if (res.status === 401) {
+          onLogoutRef.current();
+          return;
+        }
+        if (res.ok) {
+          const json = (await res.json()) as ErpSnapshot;
+          lastSilentSyncAtRef.current = Date.now();
+          setData(json);
+        }
+      } catch {
+        // Silent background sync ignores transient network interruptions
+      } finally {
+        silentSyncInFlightRef.current = false;
+      }
+    }
+
+    const intervalId = window.setInterval(runSilentSync, 15000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void runSilentSync();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [autoSyncEnabled]);
 
   const selectedUnit =
     selectedUnitId !== null

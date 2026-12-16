@@ -1,0 +1,258 @@
+export interface MariaDbTableDefinition {
+  name: string;
+  label: string;
+  description: string;
+  ddl: string;
+}
+
+export function sanitizeSqlIdentifier(identifier: string): string {
+  const clean = identifier.trim();
+  if (!/^[a-zA-Z0-9_]{1,64}$/.test(clean)) {
+    throw new Error('Identificador SQL no válido.');
+  }
+  return clean;
+}
+
+export const MARIADB_TABLES: MariaDbTableDefinition[] = [
+  {
+    name: 'stockpiles',
+    label: 'Acopios y Existencias',
+    description: 'Catálogo de áridos, granulometría, zonas de acopio, toneladas, m³ y alertas mínimas',
+    ddl: `CREATE TABLE IF NOT EXISTS stockpiles (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(32) NOT NULL UNIQUE,
+  material_name VARCHAR(120) NOT NULL,
+  granulometry VARCHAR(40) NOT NULL,
+  zone_location VARCHAR(100) NOT NULL,
+  current_tons DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  density_t_m3 DECIMAL(6,3) NOT NULL DEFAULT 1.600,
+  current_m3 DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  max_capacity_tons DECIMAL(12,2) NOT NULL,
+  min_alert_tons DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  unit_price_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  unit_cost_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_stockpiles_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'stock_movements',
+    label: 'Movimientos de Inventario',
+    description: 'Entradas por producción, salidas por albarán y ajustes de existencias',
+    ddl: `CREATE TABLE IF NOT EXISTS stock_movements (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  stockpile_id INT NOT NULL,
+  movement_type ENUM('entrada', 'salida', 'ajuste') NOT NULL,
+  tons DECIMAL(12,2) NOT NULL,
+  reference_doc VARCHAR(80) NOT NULL,
+  destination_or_source VARCHAR(140) NOT NULL,
+  movement_date DATE NOT NULL,
+  notes VARCHAR(255) NOT NULL DEFAULT '',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_movements_stockpile FOREIGN KEY (stockpile_id) REFERENCES stockpiles(id) ON DELETE CASCADE,
+  INDEX idx_movements_date (movement_date),
+  INDEX idx_movements_stockpile (stockpile_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'production_logs',
+    label: 'Partes de Producción',
+    description: 'Producción diaria de maquinaria, horas operativas y desglose de costes',
+    ddl: `CREATE TABLE IF NOT EXISTS production_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  batch_code VARCHAR(40) NOT NULL,
+  production_date DATE NOT NULL,
+  shift ENUM('Mañana', 'Tarde', 'Noche') NOT NULL,
+  stockpile_id INT NOT NULL,
+  primary_machine VARCHAR(120) NOT NULL,
+  tons_produced DECIMAL(12,2) NOT NULL,
+  operating_hours DECIMAL(8,2) NOT NULL,
+  energy_cost_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  blasting_cost_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  wear_parts_cost_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  labor_cost_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  maintenance_alloc_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  notes VARCHAR(255) NOT NULL DEFAULT '',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_prod_stockpile FOREIGN KEY (stockpile_id) REFERENCES stockpiles(id) ON DELETE CASCADE,
+  INDEX idx_prod_date (production_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'fleet_units',
+    label: 'Flotas de Vehículos y Maquinaria',
+    description: 'Unidades propias, alquiler y contrata con contadores de km y horas',
+    ddl: `CREATE TABLE IF NOT EXISTS fleet_units (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  internal_code VARCHAR(32) NOT NULL UNIQUE,
+  category ENUM('coche', 'furgoneta', 'camion', 'maquina', 'alquiler', 'contrata') NOT NULL,
+  brand_model VARCHAR(120) NOT NULL,
+  license_plate VARCHAR(32) NOT NULL,
+  vin_chassis VARCHAR(64) NOT NULL UNIQUE,
+  year INT NOT NULL,
+  assigned_driver VARCHAR(100) NOT NULL,
+  quarry_zone VARCHAR(100) NOT NULL,
+  status ENUM('operativo', 'mantenimiento', 'averia', 'baja') NOT NULL DEFAULT 'operativo',
+  current_km INT NOT NULL DEFAULT 0,
+  current_hours DECIMAL(10,1) NOT NULL DEFAULT 0.0,
+  fuel_type ENUM('Gasóleo A', 'Gasóleo B', 'Eléctrico', 'Híbrido') NOT NULL DEFAULT 'Gasóleo B',
+  acquisition_date DATE NOT NULL,
+  image_url MEDIUMTEXT NULL,
+  daily_notes TEXT NULL,
+  contract_provider VARCHAR(140) NULL,
+  contract_start_date DATE NULL,
+  contract_end_date DATE NULL,
+  contract_rate_eur DECIMAL(10,2) NULL DEFAULT 0.00,
+  contract_billing_unit ENUM('dia', 'semana', 'mes', 'hora', 'total') NULL DEFAULT 'mes',
+  includes_driver TINYINT(1) NOT NULL DEFAULT 0,
+  includes_fuel TINYINT(1) NOT NULL DEFAULT 0,
+  includes_repairs TINYINT(1) NOT NULL DEFAULT 0,
+  contract_notes TEXT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_fleet_category (category),
+  INDEX idx_fleet_plate (license_plate)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'maintenance_tasks',
+    label: 'Mantenimiento y Taller',
+    description: 'Órdenes preventivas, correctivas, averías y costes de repuestos/mano de obra',
+    ddl: `CREATE TABLE IF NOT EXISTS maintenance_tasks (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  unit_id INT NOT NULL,
+  task_type ENUM('preventivo', 'correctivo', 'averia', 'revision') NOT NULL,
+  title VARCHAR(140) NOT NULL,
+  description TEXT NOT NULL,
+  status ENUM('previsto', 'en_curso', 'completado') NOT NULL DEFAULT 'previsto',
+  priority ENUM('baja', 'media', 'alta', 'critica') NOT NULL DEFAULT 'media',
+  scheduled_date DATE NOT NULL,
+  completed_date DATE NULL,
+  odometer_km INT NOT NULL DEFAULT 0,
+  engine_hours DECIMAL(10,1) NOT NULL DEFAULT 0.0,
+  parts_cost_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  labor_cost_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  workshop_provider VARCHAR(120) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_maint_unit FOREIGN KEY (unit_id) REFERENCES fleet_units(id) ON DELETE CASCADE,
+  INDEX idx_maint_unit (unit_id),
+  INDEX idx_maint_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'compliance_deadlines',
+    label: 'Plazos, ITV y Seguros',
+    description: 'Control de vencimientos reglamentarios y alertas anticipadas de flota',
+    ddl: `CREATE TABLE IF NOT EXISTS compliance_deadlines (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  unit_id INT NOT NULL,
+  deadline_type ENUM('ITV', 'Seguro', 'Tarjeta Transporte', 'Tacógrafo', 'Revisión Oficial', 'Certificado CE / Industria', 'Otro') NOT NULL,
+  reference_number VARCHAR(80) NOT NULL,
+  issuer VARCHAR(120) NOT NULL,
+  due_date DATE NOT NULL,
+  alert_days_before INT NOT NULL DEFAULT 30,
+  annual_cost_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  status ENUM('vigente', 'renovado', 'vencido') NOT NULL DEFAULT 'vigente',
+  notes VARCHAR(255) NOT NULL DEFAULT '',
+  CONSTRAINT fk_deadline_unit FOREIGN KEY (unit_id) REFERENCES fleet_units(id) ON DELETE CASCADE,
+  INDEX idx_deadline_due (due_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'fuel_mileage_logs',
+    label: 'Reposte y Consumos',
+    description: 'Registros de gasóleo, kilómetros recorridos, horas de motor y gastos',
+    ddl: `CREATE TABLE IF NOT EXISTS fuel_mileage_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  unit_id INT NOT NULL,
+  log_date DATE NOT NULL,
+  odometer_km INT NOT NULL DEFAULT 0,
+  km_traveled INT NOT NULL DEFAULT 0,
+  engine_hours DECIMAL(10,1) NOT NULL DEFAULT 0.0,
+  hours_worked DECIMAL(8,1) NOT NULL DEFAULT 0.0,
+  fuel_liters DECIMAL(10,2) NOT NULL,
+  fuel_price_eur_l DECIMAL(6,3) NOT NULL,
+  total_fuel_cost_eur DECIMAL(10,2) NOT NULL,
+  other_expense_eur DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  driver_name VARCHAR(100) NOT NULL,
+  notes VARCHAR(255) NOT NULL DEFAULT '',
+  CONSTRAINT fk_fuel_unit FOREIGN KEY (unit_id) REFERENCES fleet_units(id) ON DELETE CASCADE,
+  INDEX idx_fuel_unit_date (unit_id, log_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'workers',
+    label: 'Trabajadores de Cantera',
+    description: 'Personal operativo, puestos, turnos, PIN de fichaje y fotografía de carnet',
+    ddl: `CREATE TABLE IF NOT EXISTS workers (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  employee_code VARCHAR(32) NOT NULL UNIQUE,
+  full_name VARCHAR(120) NOT NULL,
+  role_type VARCHAR(60) NOT NULL DEFAULT 'planta',
+  work_center VARCHAR(100) NOT NULL,
+  scheduled_shift VARCHAR(80) NOT NULL,
+  daily_contract_hours DECIMAL(4,2) NOT NULL DEFAULT 8.00,
+  pin_hash VARCHAR(255) NULL,
+  photo_url LONGTEXT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  status VARCHAR(32) NOT NULL DEFAULT 'activo',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_workers_center (work_center),
+  INDEX idx_workers_role (role_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'attendance_logs',
+    label: 'Control de Presencia y Fichajes',
+    description: 'Jornadas, tramos múltiples, zonas de trabajo y equipos asignados',
+    ddl: `CREATE TABLE IF NOT EXISTS attendance_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  worker_id INT NOT NULL,
+  work_date DATE NOT NULL,
+  work_center VARCHAR(100) NOT NULL,
+  role_performed VARCHAR(60) NOT NULL DEFAULT 'planta',
+  labor VARCHAR(100) NOT NULL DEFAULT '',
+  work_zone VARCHAR(120) NOT NULL DEFAULT '',
+  used_equipment VARCHAR(255) NOT NULL DEFAULT '',
+  used_unit_ids VARCHAR(120) NOT NULL DEFAULT '',
+  shift_label VARCHAR(60) NOT NULL,
+  clock_in VARCHAR(5) NOT NULL,
+  clock_out VARCHAR(5) NULL,
+  break_minutes INT NOT NULL DEFAULT 0,
+  worked_hours DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+  overtime_hours DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+  status ENUM('en_jornada', 'completado', 'ausencia', 'incidencia') NOT NULL DEFAULT 'completado',
+  notes VARCHAR(255) NOT NULL DEFAULT '',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_attendance_worker FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE,
+  INDEX idx_attendance_date (work_date),
+  INDEX idx_attendance_worker_center (worker_id, work_center)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'app_users',
+    label: 'Usuarios y Accesos ERP',
+    description: 'Cuentas administrativas y operativas con control de roles y permisos',
+    ddl: `CREATE TABLE IF NOT EXISTS app_users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  username VARCHAR(60) NOT NULL UNIQUE,
+  full_name VARCHAR(120) NOT NULL,
+  email VARCHAR(140) NOT NULL DEFAULT '',
+  role VARCHAR(40) NOT NULL DEFAULT 'consulta',
+  password_hash VARCHAR(255) NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  last_login_at TIMESTAMP NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_app_users_role (role)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+  {
+    name: 'erp_settings',
+    label: 'Parámetros Globales ERP',
+    description: 'Configuración de empresa, planos, roles, permisos, SQL y correo SMTP',
+    ddl: `CREATE TABLE IF NOT EXISTS erp_settings (
+  id INT PRIMARY KEY DEFAULT 1,
+  settings_json LONGTEXT NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  },
+];

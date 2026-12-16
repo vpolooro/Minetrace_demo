@@ -5,6 +5,7 @@ import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysq
 import { hashSecret, verifySecret } from './auth';
 import { DEFAULT_APP_LOGO_URL, DEFAULT_APP_NAME } from './brand';
 import { sanitizeRolePermissions, sanitizeUserPermissions } from './permissions';
+import { MARIADB_TABLES, sanitizeSqlIdentifier } from './mariadb-schema';
 import { createInitialSeedData, DEFAULT_ERP_SETTINGS } from './seed-data';
 import { computeWorkedHours } from './validation';
 import type {
@@ -38,6 +39,7 @@ interface LocalStoreInternal extends Omit<ErpSnapshot, 'storageEngine'> {
 
 declare global {
   var _mariaDbPool: Pool | undefined;
+  var _mariaDbSchemaPromise: Promise<void> | undefined;
 }
 
 export function isMariaDbConfigured(): boolean {
@@ -223,7 +225,14 @@ function redactSettingsForWorker(settings: ErpSettings): ErpSettings {
     app_config: {
       app_name: settings.app_config.app_name,
       logo_url: settings.app_config.logo_url,
-      sql: { host: '', port: 3306, database: '', user: '', use_ssl: false },
+      sql: {
+        host: '',
+        port: 3306,
+        database: '',
+        user: '',
+        use_ssl: false,
+        auto_sync: settings.app_config.sql.auto_sync !== false,
+      },
       smtp: {
         enabled: false,
         host: '',
@@ -397,6 +406,7 @@ export async function getAuthBootstrapStatus(): Promise<{
     };
   }
 
+  await ensureMariaDbSchemaOnce();
   const pool = getPool();
   const [adminRows] = await pool.execute<RowDataPacket[]>(
     "SELECT COUNT(*) AS cnt FROM app_users WHERE role = 'administrador' AND active = 1 AND password_hash <> ''",
@@ -839,6 +849,7 @@ export async function getErpSnapshot(includeUsers = false): Promise<ErpSnapshot>
     };
   }
 
+  await ensureMariaDbSchemaOnce();
   const pool = getPool();
   try {
     const [
@@ -1389,6 +1400,474 @@ export async function testActiveMariaDbConnection(): Promise<{
       message: 'No se pudo establecer conexión con el servidor MariaDB configurado en el host.',
     };
   }
+}
+
+export interface MariaDbTableStatusItem {
+  name: string;
+  label: string;
+  description: string;
+  exists: boolean;
+  rows: number;
+}
+
+export interface MariaDbSchemaStatusResult {
+  ok: boolean;
+  storageEngine: 'mariadb' | 'local-preview';
+  sqlEnvConfigured: boolean;
+  target: {
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+  };
+  tables: MariaDbTableStatusItem[];
+  createdCount?: number;
+  seededRows?: number;
+  message: string;
+}
+
+function getEnvSqlTarget() {
+  return {
+    host: process.env.MARIADB_HOST || '',
+    port: Number(process.env.MARIADB_PORT || 3306),
+    database: process.env.MARIADB_DATABASE || '',
+    user: process.env.MARIADB_USER || '',
+  };
+}
+
+async function seedInitialRecordsInMariaDb(pool: Pool): Promise<number> {
+  const [[spCntRow]] = await pool.execute<RowDataPacket[]>('SELECT COUNT(*) AS cnt FROM stockpiles');
+  const [[flCntRow]] = await pool.execute<RowDataPacket[]>('SELECT COUNT(*) AS cnt FROM fleet_units');
+  const [[wkCntRow]] = await pool.execute<RowDataPacket[]>('SELECT COUNT(*) AS cnt FROM workers');
+
+  if (
+    toNum(spCntRow?.cnt, 0) > 0 ||
+    toNum(flCntRow?.cnt, 0) > 0 ||
+    toNum(wkCntRow?.cnt, 0) > 0
+  ) {
+    return 0;
+  }
+
+  const seed = createInitialSeedData();
+  const conn = await pool.getConnection();
+  let inserted = 0;
+
+  try {
+    await conn.beginTransaction();
+
+    const spMap = new Map<number, number>();
+    for (const sp of seed.stockpiles) {
+      const [res] = await conn.execute<ResultSetHeader>(
+        `INSERT INTO stockpiles (code, material_name, granulometry, zone_location, current_tons, density_t_m3, current_m3, max_capacity_tons, min_alert_tons, unit_price_eur, unit_cost_eur)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          sp.code,
+          sp.material_name,
+          sp.granulometry,
+          sp.zone_location,
+          sp.current_tons,
+          sp.density_t_m3,
+          sp.current_m3,
+          sp.max_capacity_tons,
+          sp.min_alert_tons,
+          sp.unit_price_eur,
+          sp.unit_cost_eur,
+        ],
+      );
+      spMap.set(sp.id, res.insertId);
+      inserted++;
+    }
+
+    for (const mv of seed.stockMovements) {
+      const targetSpId = spMap.get(mv.stockpile_id);
+      if (!targetSpId) continue;
+      await conn.execute(
+        `INSERT INTO stock_movements (stockpile_id, movement_type, tons, reference_doc, destination_or_source, movement_date, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          targetSpId,
+          mv.movement_type,
+          mv.tons,
+          mv.reference_doc,
+          mv.destination_or_source,
+          mv.movement_date,
+          mv.notes,
+        ],
+      );
+      inserted++;
+    }
+
+    for (const pl of seed.productionLogs) {
+      const targetSpId = spMap.get(pl.stockpile_id);
+      if (!targetSpId) continue;
+      await conn.execute(
+        `INSERT INTO production_logs (batch_code, production_date, shift, stockpile_id, primary_machine, tons_produced, operating_hours, energy_cost_eur, blasting_cost_eur, wear_parts_cost_eur, labor_cost_eur, maintenance_alloc_eur, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          pl.batch_code,
+          pl.production_date,
+          pl.shift,
+          targetSpId,
+          pl.primary_machine,
+          pl.tons_produced,
+          pl.operating_hours,
+          pl.energy_cost_eur,
+          pl.blasting_cost_eur,
+          pl.wear_parts_cost_eur,
+          pl.labor_cost_eur,
+          pl.maintenance_alloc_eur,
+          pl.notes,
+        ],
+      );
+      inserted++;
+    }
+
+    const unitMap = new Map<number, number>();
+    for (const u of seed.fleetUnits) {
+      const [res] = await conn.execute<ResultSetHeader>(
+        `INSERT INTO fleet_units (internal_code, category, brand_model, license_plate, vin_chassis, year, assigned_driver, quarry_zone, status, current_km, current_hours, fuel_type, acquisition_date, image_url, daily_notes, contract_provider, contract_start_date, contract_end_date, contract_rate_eur, contract_billing_unit, includes_driver, includes_fuel, includes_repairs, contract_notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          u.internal_code,
+          u.category,
+          u.brand_model,
+          u.license_plate,
+          u.vin_chassis,
+          u.year,
+          u.assigned_driver,
+          u.quarry_zone,
+          u.status,
+          u.current_km,
+          u.current_hours,
+          u.fuel_type,
+          u.acquisition_date,
+          u.image_url ?? '',
+          u.daily_notes ?? '',
+          u.contract_provider ?? null,
+          u.contract_start_date ?? null,
+          u.contract_end_date ?? null,
+          u.contract_rate_eur ?? 0,
+          u.contract_billing_unit ?? 'mes',
+          u.includes_driver ? 1 : 0,
+          u.includes_fuel ? 1 : 0,
+          u.includes_repairs ? 1 : 0,
+          u.contract_notes ?? '',
+        ],
+      );
+      unitMap.set(u.id, res.insertId);
+      inserted++;
+    }
+
+    for (const mt of seed.maintenanceTasks) {
+      const targetUnitId = unitMap.get(mt.unit_id);
+      if (!targetUnitId) continue;
+      await conn.execute(
+        `INSERT INTO maintenance_tasks (unit_id, task_type, title, description, status, priority, scheduled_date, completed_date, odometer_km, engine_hours, parts_cost_eur, labor_cost_eur, workshop_provider)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          targetUnitId,
+          mt.task_type,
+          mt.title,
+          mt.description,
+          mt.status,
+          mt.priority,
+          mt.scheduled_date,
+          mt.completed_date,
+          mt.odometer_km,
+          mt.engine_hours,
+          mt.parts_cost_eur,
+          mt.labor_cost_eur,
+          mt.workshop_provider,
+        ],
+      );
+      inserted++;
+    }
+
+    for (const dl of seed.complianceDeadlines) {
+      const targetUnitId = unitMap.get(dl.unit_id);
+      if (!targetUnitId) continue;
+      await conn.execute(
+        `INSERT INTO compliance_deadlines (unit_id, deadline_type, reference_number, issuer, due_date, alert_days_before, annual_cost_eur, status, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          targetUnitId,
+          dl.deadline_type,
+          dl.reference_number,
+          dl.issuer,
+          dl.due_date,
+          dl.alert_days_before,
+          dl.annual_cost_eur,
+          dl.status,
+          dl.notes,
+        ],
+      );
+      inserted++;
+    }
+
+    for (const fl of seed.fuelMileageLogs) {
+      const targetUnitId = unitMap.get(fl.unit_id);
+      if (!targetUnitId) continue;
+      await conn.execute(
+        `INSERT INTO fuel_mileage_logs (unit_id, log_date, odometer_km, km_traveled, engine_hours, hours_worked, fuel_liters, fuel_price_eur_l, total_fuel_cost_eur, other_expense_eur, driver_name, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          targetUnitId,
+          fl.log_date,
+          fl.odometer_km,
+          fl.km_traveled,
+          fl.engine_hours,
+          fl.hours_worked,
+          fl.fuel_liters,
+          fl.fuel_price_eur_l,
+          fl.total_fuel_cost_eur,
+          fl.other_expense_eur,
+          fl.driver_name,
+          fl.notes,
+        ],
+      );
+      inserted++;
+    }
+
+    const workerMap = new Map<number, number>();
+    for (const w of seed.workers) {
+      const [res] = await conn.execute<ResultSetHeader>(
+        `INSERT INTO workers (employee_code, full_name, role_type, work_center, scheduled_shift, daily_contract_hours, photo_url, active, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          w.employee_code,
+          w.full_name,
+          w.role_type,
+          w.work_center,
+          w.scheduled_shift,
+          w.daily_contract_hours,
+          w.photo_url ?? '',
+          w.active ? 1 : 0,
+          w.status ?? (w.active ? 'activo' : 'baja'),
+        ],
+      );
+      workerMap.set(w.id, res.insertId);
+      inserted++;
+    }
+
+    for (const al of seed.attendanceLogs) {
+      const targetWorkerId = workerMap.get(al.worker_id);
+      if (!targetWorkerId) continue;
+      const mappedUnits = (al.used_unit_ids ?? [])
+        .map((uid) => unitMap.get(uid) ?? uid)
+        .filter((uid) => Number.isFinite(uid) && uid > 0);
+      await conn.execute(
+        `INSERT INTO attendance_logs (worker_id, work_date, work_center, role_performed, labor, work_zone, used_equipment, used_unit_ids, shift_label, clock_in, clock_out, break_minutes, worked_hours, overtime_hours, status, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          targetWorkerId,
+          al.work_date,
+          al.work_center,
+          al.role_performed,
+          al.labor ?? '',
+          al.work_zone ?? '',
+          al.used_equipment ?? '',
+          mappedUnits.join(','),
+          al.shift_label,
+          al.clock_in,
+          al.clock_out,
+          al.break_minutes,
+          al.worked_hours,
+          al.overtime_hours,
+          al.status,
+          al.notes,
+        ],
+      );
+      inserted++;
+    }
+
+    await conn.commit();
+    return inserted;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+export async function ensureMariaDbSchema(options?: {
+  force?: boolean;
+  seedIfEmpty?: boolean;
+}): Promise<{ createdCount: number; seededRows: number }> {
+  if (!isMariaDbConfigured()) {
+    return { createdCount: 0, seededRows: 0 };
+  }
+
+  const dbName = sanitizeSqlIdentifier(process.env.MARIADB_DATABASE || '');
+  const bootstrapConn = await mysql.createConnection({
+    host: process.env.MARIADB_HOST,
+    port: Number(process.env.MARIADB_PORT || 3306),
+    user: process.env.MARIADB_USER,
+    password: process.env.MARIADB_PASSWORD || '',
+  });
+  try {
+    await bootstrapConn.query(
+      `CREATE DATABASE IF NOT EXISTS \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
+    );
+  } finally {
+    await bootstrapConn.end();
+  }
+
+  const pool = getPool();
+  const [existingRows] = await pool.execute<RowDataPacket[]>(
+    'SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ?',
+    [dbName],
+  );
+  const existingSet = new Set(existingRows.map((r) => String(r.TABLE_NAME).toLowerCase()));
+
+  let createdCount = 0;
+  for (const tbl of MARIADB_TABLES) {
+    if (!existingSet.has(tbl.name.toLowerCase()) || options?.force) {
+      await pool.query(tbl.ddl);
+      if (!existingSet.has(tbl.name.toLowerCase())) {
+        createdCount++;
+      }
+    }
+  }
+
+  const initialSettings: ErpSettings = {
+    ...DEFAULT_ERP_SETTINGS,
+    app_config: {
+      ...DEFAULT_ERP_SETTINGS.app_config,
+      sql: {
+        ...DEFAULT_ERP_SETTINGS.app_config.sql,
+        host: process.env.MARIADB_HOST || DEFAULT_ERP_SETTINGS.app_config.sql.host,
+        port: Number(process.env.MARIADB_PORT || DEFAULT_ERP_SETTINGS.app_config.sql.port),
+        database: dbName,
+        user: process.env.MARIADB_USER || DEFAULT_ERP_SETTINGS.app_config.sql.user,
+      },
+    },
+  };
+
+  await pool.execute(
+    `INSERT IGNORE INTO erp_settings (id, settings_json) VALUES (1, ?)`,
+    [JSON.stringify(initialSettings)],
+  );
+
+  let seededRows = 0;
+  if (options?.seedIfEmpty) {
+    seededRows = await seedInitialRecordsInMariaDb(pool);
+  }
+
+  return { createdCount, seededRows };
+}
+
+export async function ensureMariaDbSchemaOnce(): Promise<void> {
+  if (!isMariaDbConfigured()) return;
+  if (!global._mariaDbSchemaPromise) {
+    global._mariaDbSchemaPromise = ensureMariaDbSchema({ force: false, seedIfEmpty: false })
+      .then(() => undefined)
+      .catch((err) => {
+        global._mariaDbSchemaPromise = undefined;
+        throw err;
+      });
+  }
+  return global._mariaDbSchemaPromise;
+}
+
+export async function getMariaDbTablesStatus(): Promise<MariaDbSchemaStatusResult> {
+  const target = getEnvSqlTarget();
+  if (!isMariaDbConfigured()) {
+    return {
+      ok: false,
+      storageEngine: 'local-preview',
+      sqlEnvConfigured: false,
+      target,
+      tables: MARIADB_TABLES.map((t) => ({
+        name: t.name,
+        label: t.label,
+        description: t.description,
+        exists: false,
+        rows: 0,
+      })),
+      message:
+        'Modo vista previa local activo (MARIADB_HOST, MARIADB_USER y MARIADB_DATABASE no definidos en el entorno).',
+    };
+  }
+
+  const dbName = sanitizeSqlIdentifier(process.env.MARIADB_DATABASE || '');
+  try {
+    const pool = getPool();
+    const [existingRows] = await pool.execute<RowDataPacket[]>(
+      'SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ?',
+      [dbName],
+    );
+    const existingSet = new Set(existingRows.map((r) => String(r.TABLE_NAME).toLowerCase()));
+
+    const tables: MariaDbTableStatusItem[] = [];
+    for (const tbl of MARIADB_TABLES) {
+      const exists = existingSet.has(tbl.name.toLowerCase());
+      let rows = 0;
+      if (exists) {
+        const safeTableName = sanitizeSqlIdentifier(tbl.name);
+        const [cntRows] = await pool.query<RowDataPacket[]>(
+          `SELECT COUNT(*) AS cnt FROM \`${safeTableName}\``,
+        );
+        rows = toNum(cntRows[0]?.cnt, 0);
+      }
+      tables.push({
+        name: tbl.name,
+        label: tbl.label,
+        description: tbl.description,
+        exists,
+        rows,
+      });
+    }
+
+    const createdTotal = tables.filter((t) => t.exists).length;
+    return {
+      ok: true,
+      storageEngine: 'mariadb',
+      sqlEnvConfigured: true,
+      target,
+      tables,
+      message:
+        createdTotal === tables.length
+          ? `Todas las ${tables.length} tablas están creadas y sincronizadas en ${dbName}.`
+          : `${createdTotal} de ${tables.length} tablas existen en ${dbName}.`,
+    };
+  } catch (error) {
+    console.error('Error inspecting MariaDB tables:', error);
+    return {
+      ok: false,
+      storageEngine: 'mariadb',
+      sqlEnvConfigured: true,
+      target,
+      tables: MARIADB_TABLES.map((t) => ({
+        name: t.name,
+        label: t.label,
+        description: t.description,
+        exists: false,
+        rows: 0,
+      })),
+      message: 'No se pudo consultar el estado de las tablas en el servidor MariaDB configurado.',
+    };
+  }
+}
+
+export async function syncMariaDbWorkspace(): Promise<MariaDbSchemaStatusResult> {
+  if (!isMariaDbConfigured()) {
+    return getMariaDbTablesStatus();
+  }
+  const { createdCount, seededRows } = await ensureMariaDbSchema({
+    force: false,
+    seedIfEmpty: false,
+  });
+  const currentSettings = await getErpSettings();
+  await updateErpSettings(currentSettings);
+  global._mariaDbSchemaPromise = Promise.resolve();
+  const status = await getMariaDbTablesStatus();
+  return {
+    ...status,
+    createdCount,
+    seededRows,
+    message: `Sincronización completada con ${status.target.database} en ${status.target.host}.`,
+  };
 }
 
 // ============================================================================

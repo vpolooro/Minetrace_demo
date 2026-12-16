@@ -100,6 +100,7 @@ export async function PUT(req: NextRequest) {
           database: sanitizeText(body.app_config?.sql?.database, 120) || 'minetracesql',
           user: sanitizeText(body.app_config?.sql?.user, 120) || 'root',
           use_ssl: Boolean(body.app_config?.sql?.use_ssl),
+          auto_sync: body.app_config?.sql?.auto_sync !== false,
         },
         smtp: {
           enabled: Boolean(body.app_config?.smtp?.enabled),

@@ -154,6 +154,7 @@ export const DEFAULT_ERP_SETTINGS: ErpSettings = {
       database: 'minetracesql',
       user: 'root',
       use_ssl: false,
+      auto_sync: true,
     },
     smtp: {
       enabled: false,

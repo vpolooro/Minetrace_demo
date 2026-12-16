@@ -1,20 +1,27 @@
-version: '3.8'
-
 services:
   app:
     build:
-      context: .
+      context: https://github.com/vpolooro/Minetrace_demo.git
       dockerfile: Dockerfile
     container_name: minetrace_app
-    restart: always
+    restart: unless-stopped
     ports:
       - "4000:4000"
     environment:
       - NODE_ENV=production
       - PORT=4000
+      - HOSTNAME=0.0.0.0
       - MARIADB_HOST=192.168.30.100
       - MARIADB_PORT=3306
       - MARIADB_USER=root
       - MARIADB_PASSWORD=${MARIADB_PASSWORD:-polo6635}
       - MARIADB_DATABASE=minetracesql
       - JWT_SECRET=${JWT_SECRET:-change_this_jwt_secret_to_something_random}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

@@ -306,6 +306,7 @@ export interface ErpSettings {
       database: string;
       user: string;
       use_ssl: boolean;
+      auto_sync?: boolean;
     };
     smtp: {
       enabled: boolean;

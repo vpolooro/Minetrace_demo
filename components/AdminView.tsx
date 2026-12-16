@@ -80,6 +80,30 @@ interface ServerConnStatus {
   smtpPasswordSet: boolean;
 }
 
+interface SqlTableItem {
+  name: string;
+  label: string;
+  description: string;
+  exists: boolean;
+  rows: number;
+}
+
+interface SqlSchemaStatus {
+  ok: boolean;
+  storageEngine: 'mariadb' | 'local-preview';
+  sqlEnvConfigured: boolean;
+  target: {
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+  };
+  tables: SqlTableItem[];
+  createdCount?: number;
+  seededRows?: number;
+  message: string;
+}
+
 const APP_ROLE_LABELS: Record<AppUserRole, string> = {
   administrador: 'Administrador (Control Total)',
   gerente: 'Gerente / Jefe de Cantera',
@@ -259,6 +283,15 @@ export function AdminView({
     message: string;
     latencyMs: number;
   } | null>(null);
+  const [sqlSchemaStatus, setSqlSchemaStatus] = useState<SqlSchemaStatus | null>(null);
+  const [loadingSqlTables, setLoadingSqlTables] = useState(false);
+  const [creatingSqlTables, setCreatingSqlTables] = useState(false);
+  const [syncingSqlNow, setSyncingSqlNow] = useState(false);
+  const [seedIfEmptyOnCreate, setSeedIfEmptyOnCreate] = useState(true);
+  const [sqlSchemaFeedback, setSqlSchemaFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [copiedEnv, setCopiedEnv] = useState(false);
 
   // App User Creation / Full Edit / Password Reset Modals
@@ -322,6 +355,12 @@ export function AdminView({
         if (mounted && json) setConnStatus(json as ServerConnStatus);
       })
       .catch(() => {});
+    erpFetch('/api/admin/sql-schema', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (mounted && json) setSqlSchemaStatus(json as SqlSchemaStatus);
+      })
+      .catch(() => {});
     return () => {
       mounted = false;
     };
@@ -367,6 +406,85 @@ export function AdminView({
       setErrorMsg(err instanceof Error ? err.message : 'Error al verificar SQL');
     } finally {
       setTestingSql(false);
+    }
+  }
+
+  async function handleRefreshSqlTables() {
+    setLoadingSqlTables(true);
+    setSqlSchemaFeedback(null);
+    try {
+      const res = await erpFetch('/api/admin/sql-schema', { cache: 'no-store' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Error al consultar las tablas SQL');
+      setSqlSchemaStatus(json as SqlSchemaStatus);
+    } catch (err) {
+      setSqlSchemaFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Error al consultar tablas',
+      });
+    } finally {
+      setLoadingSqlTables(false);
+    }
+  }
+
+  async function handleCreateSqlTables() {
+    setCreatingSqlTables(true);
+    setSqlSchemaFeedback(null);
+    try {
+      const res = await erpFetch('/api/admin/sql-schema', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create_tables',
+          seedIfEmpty: seedIfEmptyOnCreate,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Error al crear tablas en la base de datos');
+      const typed = json as SqlSchemaStatus;
+      setSqlSchemaStatus(typed);
+      setSqlSchemaFeedback({
+        ok: Boolean(typed.ok),
+        message: typed.message,
+      });
+      if (typed.ok) {
+        await onRefresh();
+      }
+    } catch (err) {
+      setSqlSchemaFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Error al crear las tablas SQL',
+      });
+    } finally {
+      setCreatingSqlTables(false);
+    }
+  }
+
+  async function handleSyncSqlNow() {
+    setSyncingSqlNow(true);
+    setSqlSchemaFeedback(null);
+    try {
+      const res = await erpFetch('/api/admin/sql-schema', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync_now' }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Error al sincronizar con MariaDB');
+      const typed = json as SqlSchemaStatus;
+      setSqlSchemaStatus(typed);
+      setSqlSchemaFeedback({
+        ok: Boolean(typed.ok),
+        message: typed.message,
+      });
+      await onRefresh();
+    } catch (err) {
+      setSqlSchemaFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Error al sincronizar SQL',
+      });
+    } finally {
+      setSyncingSqlNow(false);
     }
   }
 
@@ -1586,10 +1704,155 @@ export function AdminView({
                       </span>
                     </label>
                   </div>
+                  <div className="sm:col-span-2 flex items-end">
+                    <label className="w-full flex items-center gap-2.5 px-3 py-2 border border-slate-200 rounded-md cursor-pointer bg-slate-50">
+                      <input
+                        type="checkbox"
+                        checked={settings.app_config.sql.auto_sync !== false}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            app_config: {
+                              ...settings.app_config,
+                              sql: { ...settings.app_config.sql, auto_sync: e.target.checked },
+                            },
+                          })
+                        }
+                        className="accent-amber-600"
+                      />
+                      <span className="text-xs font-medium text-slate-800">
+                        Sincronización automática en tiempo real al añadir, editar o borrar datos
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Tablas de Base de Datos SQL: Inspección, Creación y Sincronización */}
+                <div className="pt-4 border-t border-slate-200 space-y-3">
+                  <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <Database className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                          <span>Tablas de Base de Datos SQL (11 tablas InnoDB)</span>
+                        </h4>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          Cree automáticamente las tablas requeridas en su conexión MariaDB y verifique los registros sincronizados. Cada alta, modificación o eliminación en la aplicación se guarda y sincroniza directamente con SQL.
+                        </p>
+                        {sqlSchemaStatus && (
+                          <p className="text-[11px] text-slate-500 font-mono">
+                            {sqlSchemaStatus.sqlEnvConfigured
+                              ? `Destino activo: ${sqlSchemaStatus.target.user}@${sqlSchemaStatus.target.host}:${sqlSchemaStatus.target.port}/${sqlSchemaStatus.target.database}`
+                              : 'Destino SQL pendiente de configurar en variables de entorno del servidor (.env / Docker)'}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleRefreshSqlTables}
+                          disabled={loadingSqlTables || creatingSqlTables || syncingSqlNow}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 rounded-md whitespace-nowrap disabled:opacity-60"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${loadingSqlTables ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span>{loadingSqlTables ? 'Comprobando...' : 'Verificar Tablas'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCreateSqlTables}
+                          disabled={creatingSqlTables || loadingSqlTables || syncingSqlNow}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 rounded-md whitespace-nowrap disabled:opacity-60"
+                        >
+                          <Database className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                          <span>
+                            {creatingSqlTables
+                              ? 'Creando Tablas...'
+                              : 'Crear Tablas en Base de Datos'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSyncSqlNow}
+                          disabled={syncingSqlNow || creatingSqlTables || loadingSqlTables}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-800 rounded-md whitespace-nowrap disabled:opacity-60"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${syncingSqlNow ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span>{syncingSqlNow ? 'Sincronizando...' : 'Sincronizar Ahora'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={seedIfEmptyOnCreate}
+                        onChange={(e) => setSeedIfEmptyOnCreate(e.target.checked)}
+                        className="accent-amber-600"
+                      />
+                      <span>
+                        Cargar datos iniciales de demostración si la base está vacía al crear las tablas
+                      </span>
+                    </label>
+
+                    {sqlSchemaFeedback && (
+                      <div
+                        className={`p-3 rounded-md border text-xs font-medium ${
+                          sqlSchemaFeedback.ok
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
+                        }`}
+                      >
+                        {sqlSchemaFeedback.message}
+                      </div>
+                    )}
+
+                    {sqlSchemaStatus && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {sqlSchemaStatus.tables.map((tbl) => (
+                          <div
+                            key={tbl.name}
+                            className="p-2.5 rounded-md bg-white border border-slate-200 flex items-start justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 truncate">
+                                {tbl.label}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-500 truncate">
+                                {tbl.name}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                                {tbl.description}
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0 space-y-1">
+                              <span
+                                className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded border ${
+                                  tbl.exists
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                                }`}
+                              >
+                                {tbl.exists ? 'Creada' : 'Pendiente'}
+                              </span>
+                              <div className="text-[11px] font-mono text-slate-600 tabular-nums">
+                                {tbl.exists ? `${tbl.rows} reg.` : '—'}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Despliegue en Servidor MariaDB (migrado desde Resumen Operativo) */}
-                <div className="pt-4 border-t border-slate-200">
+                <div className="pt-2">
                   <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="space-y-1">
                       <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
@@ -1599,7 +1862,10 @@ export function AdminView({
                       <p className="text-xs text-slate-600 leading-relaxed">
                         {data.storageEngine === 'mariadb'
                           ? 'Conectado a su instancia MariaDB mediante variables de entorno del servidor.'
-                          : 'Modo vista previa activo. Para conectar a su servidor MariaDB alojado, importe el esquema SQL y defina MARIADB_HOST, MARIADB_PORT, MARIADB_USER, MARIADB_PASSWORD y MARIADB_DATABASE en su host.'}
+                          : 'Modo vista previa activo. Para conectar a su servidor MariaDB alojado, importe el esquema SQL o use el botón "Crear Tablas en Base de Datos" una vez definidas las variables MARIADB_* en su host.'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 font-mono">
+                        Repositorio: https://github.com/vpolooro/Minetrace_demo.git · Docker: /DATA/AppData/tracemine (puerto 4000)
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3 shrink-0">
