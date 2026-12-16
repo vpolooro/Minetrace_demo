@@ -8,7 +8,7 @@ Este manual detalla los pasos necesarios para desplegar la aplicación **Minetra
 Asegúrate de que tu servidor (Linux Ubuntu/Debian, CentOS, etc.) cuenta con:
 1. **Docker Engine** instalado (versión 24.0 o superior).
 2. **Docker Compose** instalado (versión v2 o superior).
-3. Puerto **4000** (para la aplicación) y opcionalmente **3306** (para MariaDB) libres en el firewall.
+3. Puerto **4000** libre en el firewall para la aplicación y acceso de red hacia el servidor MariaDB en **192.168.30.100:3306**.
 
 ---
 
@@ -51,13 +51,13 @@ docker compose up --build -d
 ---
 
 ## Paso 4: Verificar el Estado del Despliegue
-Comprueba que ambos contenedores se estén ejecutando correctamente:
+Comprueba que el contenedor de la aplicación se esté ejecutando correctamente:
 
 ```bash
 docker compose ps
 ```
 
-Para ver los registros (logs) en tiempo real de la aplicación o la base de datos:
+Para ver los registros (logs) en tiempo real de la aplicación:
 
 ```bash
 docker compose logs -f app
@@ -86,7 +86,7 @@ Abre tu navegador web y accede a:
   git pull origin main
   docker compose up --build -d
   ```
-- **Ver respaldos o reiniciar base de datos:**
+- **Reiniciar la aplicación:**
   ```bash
-  docker compose restart db
+  docker compose restart app
   ```
