@@ -10,6 +10,7 @@ import {
 import type { AuthUserSession, ErpSnapshot } from '@/lib/types';
 import { erpFetch, setErpBearerToken } from '@/lib/client-auth';
 import { BrandLogo, BrandWordmark } from './BrandMark';
+import { DEFAULT_APP_VERSION } from '@/lib/brand';
 import { ErpWorkspace } from './ErpWorkspace';
 
 interface BootstrapInfo {
@@ -17,6 +18,7 @@ interface BootstrapInfo {
   hasAdminConfigured: boolean;
   envPasscodeActive: boolean;
   companyName: string;
+  companyLogoUrl?: string;
   appName: string;
   appLogoUrl: string;
 }
@@ -130,22 +132,34 @@ export function ErpAuthGate({
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 flex flex-col justify-center items-center p-4">
-      <div className="w-full max-w-md space-y-5">
-        <div className="text-center space-y-2.5">
-          <div className="flex justify-center">
-            <BrandLogo
-              src={bootstrap.appLogoUrl}
-              alt={bootstrap.appName || 'MINETRACE'}
-              className="h-20 w-auto max-w-[240px] object-contain drop-shadow-md"
-            />
+    <div className="min-h-screen bg-slate-900 flex flex-col justify-between p-4">
+      <div className="flex-1 flex flex-col justify-center items-center w-full">
+        <div className="w-full max-w-md space-y-5">
+          <div className="text-center space-y-2.5">
+            <div className="flex justify-center">
+              <BrandLogo
+                src={bootstrap.appLogoUrl}
+                alt={bootstrap.appName || 'MINETRACE'}
+                className="h-20 w-auto max-w-[240px] object-contain drop-shadow-md"
+              />
+            </div>
+            <h1 className="text-3xl leading-none">
+              <BrandWordmark name={bootstrap.appName} theme="dark" />
+            </h1>
+          <div className="inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-md bg-slate-800/80 border border-slate-700/80 mx-auto">
+            {bootstrap.companyLogoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={bootstrap.companyLogoUrl}
+                alt={bootstrap.companyName}
+                referrerPolicy="no-referrer"
+                className="h-5 w-auto max-w-[36px] object-contain rounded-xs bg-white px-0.5 shrink-0"
+              />
+            )}
+            <p className="text-xs font-medium text-slate-200">
+              {bootstrap.companyName}
+            </p>
           </div>
-          <h1 className="text-3xl leading-none">
-            <BrandWordmark name={bootstrap.appName} theme="dark" />
-          </h1>
-          <p className="text-xs font-medium text-slate-300">
-            {bootstrap.companyName}
-          </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-lg p-6 shadow-xl space-y-4">
@@ -337,7 +351,14 @@ export function ErpAuthGate({
             <span>Acceso Trabajadores</span>
           </Link>
         </div>
+        </div>
       </div>
+
+      <footer className="w-full pt-4 px-2 flex justify-end">
+        <span className="text-xs font-mono text-slate-400 tracking-wide">
+          {DEFAULT_APP_VERSION}
+        </span>
+      </footer>
     </div>
   );
 }

@@ -255,6 +255,24 @@ export const APP_MODULES: readonly AppModuleMeta[] = [
     ],
   },
   {
+    id: 'documentos',
+    label: 'Gestión Documental',
+    shortLabel: 'Documentos',
+    description: 'Certificados de calidad, ambiental, permisos y registros de PRL en Cloud',
+    sections: [
+      {
+        id: 'kpis',
+        label: 'Resumen por categoría documental',
+        description: 'Contadores de certificados de calidad, ambiental, permisos y PRL',
+      },
+      {
+        id: 'listado_documentos',
+        label: 'Repositorio documental Cloud',
+        description: 'Buscador, filtros por cantera/máquina/cliente y consulta de archivos',
+      },
+    ],
+  },
+  {
     id: 'administracion',
     label: 'Administración',
     shortLabel: 'Administración',
@@ -341,6 +359,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMap = {
     inventario: makePerms('inventario', true, true, true),
     flota: makePerms('flota', true, true, true),
     presencia: makePerms('presencia', true, true, true),
+    documentos: makePerms('documentos', true, true, true),
     administracion: makePerms('administracion', true, true, true),
   },
   gerente: {
@@ -349,6 +368,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMap = {
     inventario: makePerms('inventario', true, true, true),
     flota: makePerms('flota', true, true, true),
     presencia: makePerms('presencia', true, true, true),
+    documentos: makePerms('documentos', true, true, true),
     administracion: makePerms('administracion', true, false, false),
   },
   ingeniero_minas: {
@@ -357,6 +377,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMap = {
     inventario: makePerms('inventario', true, true, true),
     flota: makePerms('flota', true, false, false),
     presencia: makePerms('presencia', true, true, true),
+    documentos: makePerms('documentos', true, true, true),
     administracion: makePerms('administracion', false, false, false),
   },
   encargado: {
@@ -365,6 +386,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMap = {
     inventario: makePerms('inventario', true, true, true),
     flota: makePerms('flota', true, true, true),
     presencia: makePerms('presencia', true, true, true),
+    documentos: makePerms('documentos', true, true, false),
     administracion: makePerms('administracion', false, false, false),
   },
   administrativo: {
@@ -373,6 +395,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMap = {
     inventario: makePerms('inventario', true, true, true),
     flota: makePerms('flota', true, false, false),
     presencia: makePerms('presencia', true, true, true),
+    documentos: makePerms('documentos', true, true, true),
     administracion: makePerms('administracion', false, false, false),
   },
   taller: {
@@ -381,6 +404,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMap = {
     inventario: makePerms('inventario', false, false, false),
     flota: makePerms('flota', true, true, true),
     presencia: makePerms('presencia', true, true, false),
+    documentos: makePerms('documentos', true, true, false),
     administracion: makePerms('administracion', false, false, false),
   },
   consulta: {
@@ -389,6 +413,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMap = {
     inventario: makePerms('inventario', true, false, false),
     flota: makePerms('flota', true, false, false),
     presencia: makePerms('presencia', true, false, false),
+    documentos: makePerms('documentos', true, false, false),
     administracion: makePerms('administracion', false, false, false),
   },
 };
@@ -405,18 +430,19 @@ export function getAppUserRoleMeta(role: AppUserRole | string): AppUserRoleMeta 
 function sanitizeSingleModulePermissions(
   moduleId: AppModuleId,
   modRaw: Partial<ModulePermissions> | undefined,
-  defaults: ModulePermissions,
+  defaults: ModulePermissions | undefined,
 ): ModulePermissions {
-  const read = typeof modRaw?.read === 'boolean' ? modRaw.read : defaults.read;
+  const safeDefaults = defaults ?? makePerms(moduleId, false, false, false);
+  const read = typeof modRaw?.read === 'boolean' ? modRaw.read : safeDefaults.read;
   const create = read
     ? typeof modRaw?.create === 'boolean'
       ? modRaw.create
-      : defaults.create
+      : safeDefaults.create
     : false;
   const modify = read
     ? typeof modRaw?.modify === 'boolean'
       ? modRaw.modify
-      : defaults.modify
+      : safeDefaults.modify
     : false;
 
   const modMeta = getModuleMeta(moduleId);
@@ -431,8 +457,8 @@ function sanitizeSingleModulePermissions(
       sections[sec.id] = false;
     } else if (rawSections && typeof rawSections[sec.id] === 'boolean') {
       sections[sec.id] = rawSections[sec.id] as boolean;
-    } else if (defaults.sections && typeof defaults.sections[sec.id] === 'boolean') {
-      sections[sec.id] = defaults.sections[sec.id];
+    } else if (safeDefaults.sections && typeof safeDefaults.sections[sec.id] === 'boolean') {
+      sections[sec.id] = safeDefaults.sections[sec.id];
     } else {
       sections[sec.id] = true;
     }

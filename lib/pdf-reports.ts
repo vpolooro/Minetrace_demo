@@ -1,7 +1,7 @@
 'use client';
 
 import type { ErpSettings } from './types';
-import { DEFAULT_APP_LOGO_URL, DEFAULT_APP_NAME } from './brand';
+import { DEFAULT_APP_LOGO_URL, DEFAULT_APP_NAME, DEFAULT_APP_VERSION } from './brand';
 
 export interface PdfFilterBadge {
   label: string;
@@ -142,8 +142,8 @@ export async function downloadErpPdfReport(req: PdfReportRequest): Promise<void>
   const marginX = 14;
   const contentWidth = pageWidth - marginX * 2;
 
-  const appName = (req.settings?.app_config?.app_name || DEFAULT_APP_NAME).trim();
-  const appLogoUrl = req.settings?.app_config?.logo_url || DEFAULT_APP_LOGO_URL;
+  const appName = DEFAULT_APP_NAME;
+  const appLogoUrl = DEFAULT_APP_LOGO_URL;
   const companyName = req.settings?.general?.company_name?.trim() || 'Empresa';
   const companyLogoUrl = req.settings?.general?.company_logo_url?.trim() || '';
   const companyCif = req.settings?.general?.quarry_cif?.trim() || '';
@@ -187,6 +187,11 @@ export async function downloadErpPdfReport(req: PdfReportRequest): Promise<void>
     const mineW = doc.getTextWidth('MINE');
     doc.setTextColor(217, 119, 6); // Logo amber/orange (#D97706)
     doc.text('TRACE', appTextX + mineW, appTextY);
+    const traceW = doc.getTextWidth('TRACE');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(` · ${DEFAULT_APP_VERSION}`, appTextX + mineW + traceW, appTextY);
   } else {
     doc.setTextColor(15, 23, 42);
     doc.text(appName, appTextX, appTextY);
@@ -469,7 +474,7 @@ export async function downloadErpPdfReport(req: PdfReportRequest): Promise<void>
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(`${companyName}  ·  ${appName}`, marginX, footerY);
+    doc.text(`${companyName}  ·  ${appName} · ${DEFAULT_APP_VERSION}`, marginX, footerY);
     doc.text(`Página ${p} de ${totalPages}`, pageWidth - marginX, footerY, {
       align: 'right',
     });

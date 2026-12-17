@@ -32,6 +32,7 @@ export type NavTab =
   | 'inventario'
   | 'flota'
   | 'presencia'
+  | 'documentos'
   | 'administracion';
 
 type OverviewPanelKey = 'acopios' | 'produccion' | 'flota' | 'alertas';

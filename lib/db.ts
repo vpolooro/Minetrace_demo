@@ -13,6 +13,9 @@ import type {
   AppUserRole,
   AttendanceLog,
   ComplianceDeadline,
+  DocumentCategory,
+  DocumentEntityType,
+  DocumentItem,
   ErpSettings,
   ErpSnapshot,
   FleetUnit,
@@ -188,12 +191,8 @@ function mergeSettings(raw: Partial<ErpSettings> | undefined): ErpSettings {
     app_config: {
       ...DEFAULT_ERP_SETTINGS.app_config,
       ...(raw?.app_config ?? {}),
-      app_name:
-        !raw?.app_config?.app_name ||
-        raw.app_config.app_name.trim() === 'CanteraGestión'
-          ? DEFAULT_APP_NAME
-          : raw.app_config.app_name,
-      logo_url: raw?.app_config?.logo_url?.trim() || DEFAULT_APP_LOGO_URL,
+      app_name: DEFAULT_APP_NAME,
+      logo_url: DEFAULT_APP_LOGO_URL,
       sql: {
         ...DEFAULT_ERP_SETTINGS.app_config.sql,
         ...(raw?.app_config?.sql ?? {}),
@@ -223,8 +222,8 @@ function redactSettingsForWorker(settings: ErpSettings): ErpSettings {
     role_permissions: undefined,
     user_permissions: undefined,
     app_config: {
-      app_name: settings.app_config.app_name,
-      logo_url: settings.app_config.logo_url,
+      app_name: DEFAULT_APP_NAME,
+      logo_url: DEFAULT_APP_LOGO_URL,
       sql: {
         host: '',
         port: 3306,
@@ -335,13 +334,22 @@ async function readLocalStore(): Promise<LocalStoreInternal> {
       });
     }
 
+    if (!Array.isArray(parsed.documents)) {
+      parsed.documents = seed.documents;
+      changed = true;
+    }
+
     const complete: LocalStoreInternal = {
       ...seed,
       ...parsed,
+      documents: parsed.documents ?? seed.documents,
       settings: mergeSettings(parsed.settings),
       _userPasswordHashes: parsed._userPasswordHashes ?? {},
       _workerPinHashes: parsed._workerPinHashes ?? {},
     };
+    if (ensureDefaultAdminLocal(complete)) {
+      changed = true;
+    }
     if (changed) {
       await fs.writeFile(STORE_FILE, JSON.stringify(complete, null, 2), 'utf8');
     }
@@ -352,6 +360,7 @@ async function readLocalStore(): Promise<LocalStoreInternal> {
       _userPasswordHashes: {},
       _workerPinHashes: {},
     };
+    ensureDefaultAdminLocal(initial);
     await fs.writeFile(STORE_FILE, JSON.stringify(initial, null, 2), 'utf8');
     return initial;
   }
@@ -373,14 +382,72 @@ function constantTimeStringMatch(a: string, b: string): boolean {
 }
 
 // ============================================================================
-// Authentication, First-Run Admin Claim & Separate Worker PIN Access
+// Authentication, Default Admin Seed & Separate Worker PIN Access
 // ============================================================================
+
+function getDefaultAdminPassword(): string {
+  const fromEnv = process.env.DEFAULT_ADMIN_PASSWORD?.trim();
+  return fromEnv && fromEnv.length > 0 ? fromEnv : 'admin123';
+}
+
+function ensureDefaultAdminLocal(store: LocalStoreInternal): boolean {
+  const nowIso = new Date().toISOString();
+  const passwordHash = hashSecret(getDefaultAdminPassword());
+  const existingAdmin = store.appUsers.find(
+    (u) => u.username.toLowerCase() === 'admin',
+  );
+  if (existingAdmin) {
+    existingAdmin.role = 'administrador';
+    existingAdmin.active = true;
+    store._userPasswordHashes = {
+      ...(store._userPasswordHashes ?? {}),
+      [existingAdmin.id]: passwordHash,
+    };
+  } else {
+    const id = nextId(store.appUsers);
+    store.appUsers.push({
+      id,
+      username: 'admin',
+      full_name: 'Administrador Principal',
+      email: '',
+      role: 'administrador',
+      active: true,
+      last_login_at: null,
+      created_at: nowIso,
+    });
+    store._userPasswordHashes = {
+      ...(store._userPasswordHashes ?? {}),
+      [id]: passwordHash,
+    };
+  }
+  return true;
+}
+
+async function ensureDefaultAdminMariaDb(pool: Pool): Promise<void> {
+  const passwordHash = hashSecret(getDefaultAdminPassword());
+  const [existingRows] = await pool.execute<RowDataPacket[]>(
+    "SELECT id FROM app_users WHERE LOWER(username) = 'admin' LIMIT 1",
+  );
+  if (existingRows.length > 0) {
+    await pool.execute(
+      "UPDATE app_users SET role = 'administrador', active = 1, password_hash = ? WHERE id = ?",
+      [passwordHash, existingRows[0].id],
+    );
+  } else {
+    await pool.execute(
+      `INSERT INTO app_users (username, full_name, email, role, password_hash, active)
+       VALUES ('admin', 'Administrador Principal', '', 'administrador', ?, 1)`,
+      [passwordHash],
+    );
+  }
+}
 
 export async function getAuthBootstrapStatus(): Promise<{
   storageEngine: 'mariadb' | 'local-preview';
   hasAdminConfigured: boolean;
   envPasscodeActive: boolean;
   companyName: string;
+  companyLogoUrl: string;
   appName: string;
   appLogoUrl: string;
 }> {
@@ -401,19 +468,20 @@ export async function getAuthBootstrapStatus(): Promise<{
       hasAdminConfigured: envPasscodeActive || hasAdminInDb,
       envPasscodeActive,
       companyName: store.settings.general.company_name,
-      appName: store.settings.app_config.app_name || DEFAULT_APP_NAME,
-      appLogoUrl: store.settings.app_config.logo_url || DEFAULT_APP_LOGO_URL,
+      companyLogoUrl: store.settings.general.company_logo_url || '',
+      appName: DEFAULT_APP_NAME,
+      appLogoUrl: DEFAULT_APP_LOGO_URL,
     };
   }
 
   await ensureMariaDbSchemaOnce();
   const pool = getPool();
+  await ensureDefaultAdminMariaDb(pool);
   const [adminRows] = await pool.execute<RowDataPacket[]>(
     "SELECT COUNT(*) AS cnt FROM app_users WHERE role = 'administrador' AND active = 1 AND password_hash <> ''",
   );
   let companyName = DEFAULT_ERP_SETTINGS.general.company_name;
-  let appName = DEFAULT_ERP_SETTINGS.app_config.app_name;
-  let appLogoUrl = DEFAULT_APP_LOGO_URL;
+  let companyLogoUrl = DEFAULT_ERP_SETTINGS.general.company_logo_url || '';
   try {
     const [settingsRows] = await pool.execute<RowDataPacket[]>(
       'SELECT settings_json FROM erp_settings WHERE id = 1',
@@ -421,8 +489,7 @@ export async function getAuthBootstrapStatus(): Promise<{
     if (settingsRows.length > 0) {
       const parsed = mergeSettings(JSON.parse(String(settingsRows[0].settings_json)));
       companyName = parsed.general.company_name;
-      appName = parsed.app_config.app_name || DEFAULT_APP_NAME;
-      appLogoUrl = parsed.app_config.logo_url || DEFAULT_APP_LOGO_URL;
+      companyLogoUrl = parsed.general.company_logo_url || '';
     }
   } catch {
     // fallback to default branding
@@ -433,8 +500,9 @@ export async function getAuthBootstrapStatus(): Promise<{
     hasAdminConfigured: envPasscodeActive || hasAdminInDb,
     envPasscodeActive,
     companyName,
-    appName,
-    appLogoUrl,
+    companyLogoUrl,
+    appName: DEFAULT_APP_NAME,
+    appLogoUrl: DEFAULT_APP_LOGO_URL,
   };
 }
 
@@ -542,7 +610,9 @@ export async function authenticateErpUser(
     return user;
   }
 
+  await ensureMariaDbSchemaOnce();
   const pool = getPool();
+  await ensureDefaultAdminMariaDb(pool);
   const [rows] = await pool.execute<RowDataPacket[]>(
     'SELECT * FROM app_users WHERE LOWER(username) = ? AND active = 1 LIMIT 1',
     [cleanUsername],
@@ -568,6 +638,7 @@ export async function authenticateErpUser(
 export async function getPublicWorkerDirectory(): Promise<{
   storageEngine: 'mariadb' | 'local-preview';
   companyName: string;
+  companyLogoUrl: string;
   appName: string;
   appLogoUrl: string;
   workerRoles: WorkerRoleConfig[];
@@ -578,8 +649,9 @@ export async function getPublicWorkerDirectory(): Promise<{
     return {
       storageEngine: 'local-preview',
       companyName: store.settings.general.company_name,
-      appName: store.settings.app_config.app_name || DEFAULT_APP_NAME,
-      appLogoUrl: store.settings.app_config.logo_url || DEFAULT_APP_LOGO_URL,
+      companyLogoUrl: store.settings.general.company_logo_url || '',
+      appName: DEFAULT_APP_NAME,
+      appLogoUrl: DEFAULT_APP_LOGO_URL,
       workerRoles: store.settings.general.worker_roles,
       workers: store.workers
         .filter((w) => w.active)
@@ -600,8 +672,7 @@ export async function getPublicWorkerDirectory(): Promise<{
     'SELECT id, employee_code, full_name, role_type, work_center, photo_url, pin_hash FROM workers WHERE active = 1 ORDER BY id ASC',
   );
   let companyName = DEFAULT_ERP_SETTINGS.general.company_name;
-  let appName = DEFAULT_ERP_SETTINGS.app_config.app_name;
-  let appLogoUrl = DEFAULT_APP_LOGO_URL;
+  let companyLogoUrl = DEFAULT_ERP_SETTINGS.general.company_logo_url || '';
   let workerRoles = DEFAULT_ERP_SETTINGS.general.worker_roles;
   try {
     const [settingsRows] = await pool.execute<RowDataPacket[]>(
@@ -610,8 +681,7 @@ export async function getPublicWorkerDirectory(): Promise<{
     if (settingsRows.length > 0) {
       const parsed = mergeSettings(JSON.parse(String(settingsRows[0].settings_json)));
       companyName = parsed.general.company_name;
-      appName = parsed.app_config.app_name || DEFAULT_APP_NAME;
-      appLogoUrl = parsed.app_config.logo_url || DEFAULT_APP_LOGO_URL;
+      companyLogoUrl = parsed.general.company_logo_url || '';
       workerRoles = parsed.general.worker_roles;
     }
   } catch {
@@ -621,8 +691,9 @@ export async function getPublicWorkerDirectory(): Promise<{
   return {
     storageEngine: 'mariadb',
     companyName,
-    appName,
-    appLogoUrl,
+    companyLogoUrl,
+    appName: DEFAULT_APP_NAME,
+    appLogoUrl: DEFAULT_APP_LOGO_URL,
     workerRoles,
     workers: rows.map((r) => ({
       id: toNum(r.id),
@@ -844,6 +915,7 @@ export async function getErpSnapshot(includeUsers = false): Promise<ErpSnapshot>
         has_pin: Boolean(store._workerPinHashes?.[w.id]),
       })),
       attendanceLogs: store.attendanceLogs,
+      documents: store.documents ?? [],
       appUsers: includeUsers ? store.appUsers : [],
       settings: includeUsers ? store.settings : redactSettingsForWorker(store.settings),
     };
@@ -873,6 +945,16 @@ export async function getErpSnapshot(includeUsers = false): Promise<ErpSnapshot>
       pool.execute<RowDataPacket[]>('SELECT * FROM workers ORDER BY id ASC'),
       pool.execute<RowDataPacket[]>('SELECT * FROM attendance_logs ORDER BY work_date DESC, clock_in DESC, id DESC LIMIT 300'),
     ]);
+
+    let documentRows: RowDataPacket[] = [];
+    try {
+      const [rows] = await pool.execute<RowDataPacket[]>(
+        'SELECT * FROM documents ORDER BY issue_date DESC, id DESC',
+      );
+      documentRows = rows;
+    } catch {
+      documentRows = [];
+    }
 
     let appUsers: AppUser[] = [];
     if (includeUsers) {
@@ -1073,6 +1155,26 @@ export async function getErpSnapshot(includeUsers = false): Promise<ErpSnapshot>
         overtime_hours: toNum(r.overtime_hours),
         status: r.status as AttendanceLog['status'],
         notes: String(r.notes || ''),
+      })),
+      documents: documentRows.map((r) => ({
+        id: toNum(r.id),
+        title: String(r.title),
+        category: (r.category || 'Calidad') as DocumentCategory,
+        entity_type: (r.entity_type || 'cantera') as DocumentEntityType,
+        entity_id: r.entity_id !== undefined && r.entity_id !== null ? toNum(r.entity_id) : undefined,
+        entity_name: String(r.entity_name || ''),
+        file_url: r.file_url ? String(r.file_url) : undefined,
+        file_name: String(r.file_name || 'documento.pdf'),
+        file_size_kb: toNum(r.file_size_kb, 0),
+        issue_date: String(r.issue_date || ''),
+        expiry_date: r.expiry_date ? String(r.expiry_date) : null,
+        tags: String(r.tags || '')
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+        notes: String(r.notes || ''),
+        uploaded_by: String(r.uploaded_by || 'Administrador'),
+        created_at: String(r.created_at || ''),
       })),
       appUsers,
       settings: includeUsers ? settings : redactSettingsForWorker(settings),
@@ -1748,6 +1850,8 @@ export async function ensureMariaDbSchema(options?: {
     `INSERT IGNORE INTO erp_settings (id, settings_json) VALUES (1, ?)`,
     [JSON.stringify(initialSettings)],
   );
+
+  await ensureDefaultAdminMariaDb(pool);
 
   let seededRows = 0;
   if (options?.seedIfEmpty) {
@@ -3700,4 +3804,1119 @@ export async function deleteAttendanceLog(id: number): Promise<void> {
     const contractHours = wRows.length > 0 ? toNum(wRows[0].daily_contract_hours, 8) : 8;
     await recomputeSameDayOvertimeMariaDb(pool, workerId, workDate, contractHours);
   }
+}
+
+// ============================================================================
+// Document Management (Calidad, Ambiental, Permisos, PRL)
+// ============================================================================
+
+function normalizeTags(raw: string[] | string | undefined): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((t) => String(t).trim()).filter(Boolean).slice(0, 12);
+  }
+  if (typeof raw === 'string') {
+    return raw
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+  }
+  return [];
+}
+
+export async function createDocument(input: {
+  title: string;
+  category: DocumentCategory;
+  entity_type: DocumentEntityType;
+  entity_id?: number | null;
+  entity_name: string;
+  file_url?: string;
+  file_name: string;
+  file_size_kb: number;
+  issue_date: string;
+  expiry_date?: string | null;
+  tags?: string[] | string;
+  notes: string;
+  uploaded_by: string;
+}): Promise<DocumentItem> {
+  const tags = normalizeTags(input.tags);
+  const nowIso = new Date().toISOString();
+
+  if (!isMariaDbConfigured()) {
+    const store = await readLocalStore();
+    if (!Array.isArray(store.documents)) store.documents = [];
+    const created: DocumentItem = {
+      id: nextId(store.documents),
+      title: input.title,
+      category: input.category,
+      entity_type: input.entity_type,
+      entity_id: input.entity_id && input.entity_id > 0 ? input.entity_id : undefined,
+      entity_name: input.entity_name,
+      file_url: input.file_url || undefined,
+      file_name: input.file_name,
+      file_size_kb: input.file_size_kb,
+      issue_date: input.issue_date,
+      expiry_date: input.expiry_date || null,
+      tags,
+      notes: input.notes,
+      uploaded_by: input.uploaded_by,
+      created_at: nowIso,
+    };
+    store.documents.unshift(created);
+    await writeLocalStore(store);
+    return created;
+  }
+
+  await ensureMariaDbSchemaOnce();
+  const pool = getPool();
+  const [res] = await pool.execute<ResultSetHeader>(
+    `INSERT INTO documents
+      (title, category, entity_type, entity_id, entity_name, file_url, file_name, file_size_kb, issue_date, expiry_date, tags, notes, uploaded_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      input.title,
+      input.category,
+      input.entity_type,
+      input.entity_id && input.entity_id > 0 ? input.entity_id : null,
+      input.entity_name,
+      input.file_url || null,
+      input.file_name,
+      Math.round(input.file_size_kb),
+      toSqlDate(input.issue_date),
+      input.expiry_date ? toSqlDate(input.expiry_date) : null,
+      tags.join(', '),
+      input.notes,
+      input.uploaded_by,
+    ],
+  );
+  return {
+    id: res.insertId,
+    title: input.title,
+    category: input.category,
+    entity_type: input.entity_type,
+    entity_id: input.entity_id && input.entity_id > 0 ? input.entity_id : undefined,
+    entity_name: input.entity_name,
+    file_url: input.file_url || undefined,
+    file_name: input.file_name,
+    file_size_kb: Math.round(input.file_size_kb),
+    issue_date: input.issue_date,
+    expiry_date: input.expiry_date || null,
+    tags,
+    notes: input.notes,
+    uploaded_by: input.uploaded_by,
+    created_at: nowIso,
+  };
+}
+
+export async function updateDocument(
+  id: number,
+  patch: {
+    title?: string;
+    category?: DocumentCategory;
+    entity_type?: DocumentEntityType;
+    entity_id?: number | null;
+    entity_name?: string;
+    file_url?: string | null;
+    file_name?: string;
+    file_size_kb?: number;
+    issue_date?: string;
+    expiry_date?: string | null;
+    tags?: string[] | string;
+    notes?: string;
+  },
+): Promise<DocumentItem> {
+  if (!isMariaDbConfigured()) {
+    const store = await readLocalStore();
+    if (!Array.isArray(store.documents)) store.documents = [];
+    const idx = store.documents.findIndex((d) => d.id === id);
+    if (idx === -1) throw new Error('Documento no encontrado.');
+    const prev = store.documents[idx];
+    const updated: DocumentItem = {
+      ...prev,
+      title: patch.title ?? prev.title,
+      category: patch.category ?? prev.category,
+      entity_type: patch.entity_type ?? prev.entity_type,
+      entity_id:
+        patch.entity_id !== undefined
+          ? patch.entity_id && patch.entity_id > 0
+            ? patch.entity_id
+            : undefined
+          : prev.entity_id,
+      entity_name: patch.entity_name ?? prev.entity_name,
+      file_url:
+        patch.file_url !== undefined ? (patch.file_url || undefined) : prev.file_url,
+      file_name: patch.file_name ?? prev.file_name,
+      file_size_kb: patch.file_size_kb ?? prev.file_size_kb,
+      issue_date: patch.issue_date ?? prev.issue_date,
+      expiry_date: patch.expiry_date !== undefined ? patch.expiry_date : prev.expiry_date,
+      tags: patch.tags !== undefined ? normalizeTags(patch.tags) : prev.tags,
+      notes: patch.notes ?? prev.notes,
+    };
+    store.documents[idx] = updated;
+    await writeLocalStore(store);
+    return updated;
+  }
+
+  await ensureMariaDbSchemaOnce();
+  const pool = getPool();
+  const [rows] = await pool.execute<RowDataPacket[]>(
+    'SELECT * FROM documents WHERE id = ?',
+    [id],
+  );
+  if (rows.length === 0) throw new Error('Documento no encontrado.');
+  const cur = rows[0];
+  const prevTags = String(cur.tags || '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const nextTags = patch.tags !== undefined ? normalizeTags(patch.tags) : prevTags;
+  const merged: DocumentItem = {
+    id,
+    title: patch.title ?? String(cur.title),
+    category: (patch.category ?? cur.category ?? 'Calidad') as DocumentCategory,
+    entity_type: (patch.entity_type ?? cur.entity_type ?? 'cantera') as DocumentEntityType,
+    entity_id:
+      patch.entity_id !== undefined
+        ? patch.entity_id && patch.entity_id > 0
+          ? patch.entity_id
+          : undefined
+        : cur.entity_id !== undefined && cur.entity_id !== null
+          ? toNum(cur.entity_id)
+          : undefined,
+    entity_name: patch.entity_name ?? String(cur.entity_name || ''),
+    file_url:
+      patch.file_url !== undefined
+        ? patch.file_url || undefined
+        : cur.file_url
+          ? String(cur.file_url)
+          : undefined,
+    file_name: patch.file_name ?? String(cur.file_name || 'documento.pdf'),
+    file_size_kb: Math.round(patch.file_size_kb ?? toNum(cur.file_size_kb, 0)),
+    issue_date: patch.issue_date ?? String(cur.issue_date || ''),
+    expiry_date:
+      patch.expiry_date !== undefined
+        ? patch.expiry_date
+        : cur.expiry_date
+          ? String(cur.expiry_date)
+          : null,
+    tags: nextTags,
+    notes: patch.notes ?? String(cur.notes || ''),
+    uploaded_by: String(cur.uploaded_by || 'Administrador'),
+    created_at: String(cur.created_at || ''),
+  };
+
+  await pool.execute(
+    `UPDATE documents
+     SET title = ?, category = ?, entity_type = ?, entity_id = ?, entity_name = ?, file_url = ?, file_name = ?, file_size_kb = ?, issue_date = ?, expiry_date = ?, tags = ?, notes = ?
+     WHERE id = ?`,
+    [
+      merged.title,
+      merged.category,
+      merged.entity_type,
+      merged.entity_id ?? null,
+      merged.entity_name,
+      merged.file_url ?? null,
+      merged.file_name,
+      merged.file_size_kb,
+      toSqlDate(merged.issue_date),
+      merged.expiry_date ? toSqlDate(merged.expiry_date) : null,
+      merged.tags.join(', '),
+      merged.notes,
+      id,
+    ],
+  );
+  return merged;
+}
+
+export async function deleteDocument(id: number): Promise<void> {
+  if (!isMariaDbConfigured()) {
+    const store = await readLocalStore();
+    store.documents = (store.documents ?? []).filter((d) => d.id !== id);
+    await writeLocalStore(store);
+    return;
+  }
+  await ensureMariaDbSchemaOnce();
+  const pool = getPool();
+  await pool.execute('DELETE FROM documents WHERE id = ?', [id]);
+}
+
+// ============================================================================
+// Full Backup Export & ZIP Restore (Data, Photos, Credentials & Settings)
+// ============================================================================
+
+export interface ErpBackupBundle {
+  storageEngine: 'mariadb' | 'local-preview';
+  exportedAt: string;
+  stockpiles: Stockpile[];
+  stockMovements: StockMovement[];
+  productionLogs: ProductionLog[];
+  fleetUnits: FleetUnit[];
+  maintenanceTasks: MaintenanceTask[];
+  complianceDeadlines: ComplianceDeadline[];
+  fuelMileageLogs: FuelMileageLog[];
+  workers: Worker[];
+  attendanceLogs: AttendanceLog[];
+  documents?: DocumentItem[];
+  appUsers: AppUser[];
+  userPasswordHashes: Record<number, string>;
+  workerPinHashes: Record<number, string>;
+  settings: ErpSettings;
+}
+
+export interface ErpRestoreOptions {
+  restoreData: boolean;
+  restorePhotos: boolean;
+  restoreConfig: boolean;
+}
+
+export interface ErpRestoreResult {
+  storageEngine: 'mariadb' | 'local-preview';
+  restoredData: boolean;
+  restoredPhotos: boolean;
+  restoredConfig: boolean;
+  counts: {
+    stockpiles: number;
+    stockMovements: number;
+    productionLogs: number;
+    fleetUnits: number;
+    maintenanceTasks: number;
+    complianceDeadlines: number;
+    fuelMileageLogs: number;
+    workers: number;
+    attendanceLogs: number;
+    appUsers: number;
+    photosApplied: number;
+  };
+}
+
+function toSqlDate(value: string | null | undefined, fallback = '2026-01-01'): string {
+  if (!value || typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : fallback;
+}
+
+function toSqlDateTime(value: string | null | undefined): string | null {
+  if (!value || typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(trimmed)) {
+    return trimmed.slice(0, 19);
+  }
+  const d = new Date(trimmed);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+export async function exportErpBackupBundle(): Promise<ErpBackupBundle> {
+  const exportedAt = new Date().toISOString();
+
+  if (!isMariaDbConfigured()) {
+    const store = await readLocalStore();
+    return {
+      storageEngine: 'local-preview',
+      exportedAt,
+      stockpiles: store.stockpiles,
+      stockMovements: store.stockMovements,
+      productionLogs: store.productionLogs,
+      fleetUnits: store.fleetUnits,
+      maintenanceTasks: store.maintenanceTasks,
+      complianceDeadlines: store.complianceDeadlines,
+      fuelMileageLogs: store.fuelMileageLogs,
+      workers: store.workers.map((w) => ({
+        ...w,
+        has_pin: Boolean(store._workerPinHashes?.[w.id]),
+      })),
+      attendanceLogs: store.attendanceLogs,
+      documents: store.documents ?? [],
+      appUsers: store.appUsers,
+      userPasswordHashes: { ...(store._userPasswordHashes ?? {}) },
+      workerPinHashes: { ...(store._workerPinHashes ?? {}) },
+      settings: mergeSettings(store.settings),
+    };
+  }
+
+  await ensureMariaDbSchemaOnce();
+  const pool = getPool();
+  await ensureDefaultAdminMariaDb(pool);
+
+  const [
+    [stockpileRows],
+    [movementRows],
+    [productionRows],
+    [fleetRows],
+    [maintRows],
+    [deadlineRows],
+    [fuelRows],
+    [workerRows],
+    [attendanceRows],
+    [userRows],
+  ] = await Promise.all([
+    pool.execute<RowDataPacket[]>('SELECT * FROM stockpiles ORDER BY id ASC'),
+    pool.execute<RowDataPacket[]>('SELECT * FROM stock_movements ORDER BY id ASC'),
+    pool.execute<RowDataPacket[]>('SELECT * FROM production_logs ORDER BY id ASC'),
+    pool.execute<RowDataPacket[]>('SELECT * FROM fleet_units ORDER BY id ASC'),
+    pool.execute<RowDataPacket[]>('SELECT * FROM maintenance_tasks ORDER BY id ASC'),
+    pool.execute<RowDataPacket[]>('SELECT * FROM compliance_deadlines ORDER BY id ASC'),
+    pool.execute<RowDataPacket[]>('SELECT * FROM fuel_mileage_logs ORDER BY id ASC'),
+    pool.execute<RowDataPacket[]>('SELECT * FROM workers ORDER BY id ASC'),
+    pool.execute<RowDataPacket[]>('SELECT * FROM attendance_logs ORDER BY id ASC'),
+    pool.execute<RowDataPacket[]>('SELECT * FROM app_users ORDER BY id ASC'),
+  ]);
+
+  let documentRows: RowDataPacket[] = [];
+  try {
+    const [rows] = await pool.execute<RowDataPacket[]>('SELECT * FROM documents ORDER BY id ASC');
+    documentRows = rows;
+  } catch {
+    documentRows = [];
+  }
+
+  const settings = await getErpSettings();
+  const userPasswordHashes: Record<number, string> = {};
+  const workerPinHashes: Record<number, string> = {};
+
+  const workers: Worker[] = workerRows.map((r) => {
+    const id = toNum(r.id);
+    const pinHash = String(r.pin_hash || '');
+    if (pinHash) workerPinHashes[id] = pinHash;
+    return {
+      id,
+      employee_code: String(r.employee_code),
+      full_name: String(r.full_name),
+      role_type: r.role_type as Worker['role_type'],
+      work_center: String(r.work_center),
+      scheduled_shift: String(r.scheduled_shift),
+      daily_contract_hours: toNum(r.daily_contract_hours, 8),
+      photo_url: r.photo_url ? String(r.photo_url) : '',
+      active: Boolean(r.active),
+      status: (r.status || (Boolean(r.active) ? 'activo' : 'baja')) as Worker['status'],
+      has_pin: Boolean(pinHash),
+    };
+  });
+
+  const appUsers: AppUser[] = userRows.map((r) => {
+    const id = toNum(r.id);
+    const pwdHash = String(r.password_hash || '');
+    if (pwdHash) userPasswordHashes[id] = pwdHash;
+    return {
+      id,
+      username: String(r.username),
+      full_name: String(r.full_name),
+      email: String(r.email || ''),
+      role: r.role as AppUserRole,
+      active: Boolean(r.active),
+      last_login_at: r.last_login_at ? String(r.last_login_at) : null,
+      created_at: String(r.created_at || ''),
+    };
+  });
+
+  return {
+    storageEngine: 'mariadb',
+    exportedAt,
+    stockpiles: stockpileRows.map((r) => {
+      const currentTons = toNum(r.current_tons);
+      const density = toNum(r.density_t_m3, 1.6) || 1.6;
+      const rawM3 = r.current_m3 !== undefined && r.current_m3 !== null ? toNum(r.current_m3) : -1;
+      return {
+        id: toNum(r.id),
+        code: String(r.code),
+        material_name: String(r.material_name),
+        granulometry: String(r.granulometry),
+        zone_location: String(r.zone_location),
+        current_tons: currentTons,
+        density_t_m3: density,
+        current_m3: rawM3 >= 0 ? rawM3 : computeStockpileM3(currentTons, density),
+        max_capacity_tons: toNum(r.max_capacity_tons),
+        min_alert_tons: toNum(r.min_alert_tons),
+        unit_price_eur: toNum(r.unit_price_eur),
+        unit_cost_eur: toNum(r.unit_cost_eur),
+        updated_at: String(r.updated_at || ''),
+      };
+    }),
+    stockMovements: movementRows.map((r) => ({
+      id: toNum(r.id),
+      stockpile_id: toNum(r.stockpile_id),
+      movement_type: r.movement_type as StockMovement['movement_type'],
+      tons: toNum(r.tons),
+      reference_doc: String(r.reference_doc),
+      destination_or_source: String(r.destination_or_source),
+      movement_date: String(r.movement_date),
+      notes: String(r.notes || ''),
+      created_at: String(r.created_at || ''),
+    })),
+    productionLogs: productionRows.map((r) => ({
+      id: toNum(r.id),
+      batch_code: String(r.batch_code),
+      production_date: String(r.production_date),
+      shift: r.shift as ProductionLog['shift'],
+      stockpile_id: toNum(r.stockpile_id),
+      primary_machine: String(r.primary_machine),
+      tons_produced: toNum(r.tons_produced),
+      operating_hours: toNum(r.operating_hours),
+      energy_cost_eur: toNum(r.energy_cost_eur),
+      blasting_cost_eur: toNum(r.blasting_cost_eur),
+      wear_parts_cost_eur: toNum(r.wear_parts_cost_eur),
+      labor_cost_eur: toNum(r.labor_cost_eur),
+      maintenance_alloc_eur: toNum(r.maintenance_alloc_eur),
+      notes: String(r.notes || ''),
+      created_at: String(r.created_at || ''),
+    })),
+    fleetUnits: fleetRows.map((r) => ({
+      id: toNum(r.id),
+      internal_code: String(r.internal_code),
+      category: r.category as FleetUnit['category'],
+      brand_model: String(r.brand_model),
+      license_plate: String(r.license_plate),
+      vin_chassis: String(r.vin_chassis),
+      year: toNum(r.year),
+      assigned_driver: String(r.assigned_driver),
+      quarry_zone: String(r.quarry_zone),
+      status: r.status as FleetUnit['status'],
+      current_km: toNum(r.current_km),
+      current_hours: toNum(r.current_hours),
+      fuel_type: r.fuel_type as FleetUnit['fuel_type'],
+      acquisition_date: String(r.acquisition_date),
+      image_url: String(r.image_url || ''),
+      daily_notes: String(r.daily_notes || ''),
+      contract_provider: r.contract_provider ? String(r.contract_provider) : undefined,
+      contract_start_date: r.contract_start_date ? String(r.contract_start_date).slice(0, 10) : undefined,
+      contract_end_date: r.contract_end_date ? String(r.contract_end_date).slice(0, 10) : undefined,
+      contract_rate_eur:
+        r.contract_rate_eur !== undefined && r.contract_rate_eur !== null
+          ? toNum(r.contract_rate_eur)
+          : undefined,
+      contract_billing_unit: r.contract_billing_unit
+        ? (r.contract_billing_unit as FleetUnit['contract_billing_unit'])
+        : undefined,
+      includes_driver:
+        r.includes_driver !== undefined && r.includes_driver !== null
+          ? Boolean(r.includes_driver)
+          : undefined,
+      includes_fuel:
+        r.includes_fuel !== undefined && r.includes_fuel !== null
+          ? Boolean(r.includes_fuel)
+          : undefined,
+      includes_repairs:
+        r.includes_repairs !== undefined && r.includes_repairs !== null
+          ? Boolean(r.includes_repairs)
+          : undefined,
+      contract_notes: r.contract_notes ? String(r.contract_notes) : undefined,
+      updated_at: String(r.updated_at || ''),
+    })),
+    maintenanceTasks: maintRows.map((r) => ({
+      id: toNum(r.id),
+      unit_id: toNum(r.unit_id),
+      task_type: r.task_type as MaintenanceTask['task_type'],
+      title: String(r.title),
+      description: String(r.description),
+      status: r.status as MaintenanceTask['status'],
+      priority: r.priority as MaintenanceTask['priority'],
+      scheduled_date: String(r.scheduled_date),
+      completed_date: r.completed_date ? String(r.completed_date) : null,
+      odometer_km: toNum(r.odometer_km),
+      engine_hours: toNum(r.engine_hours),
+      parts_cost_eur: toNum(r.parts_cost_eur),
+      labor_cost_eur: toNum(r.labor_cost_eur),
+      workshop_provider: String(r.workshop_provider),
+      created_at: String(r.created_at || ''),
+    })),
+    complianceDeadlines: deadlineRows.map((r) => ({
+      id: toNum(r.id),
+      unit_id: toNum(r.unit_id),
+      deadline_type: r.deadline_type as ComplianceDeadline['deadline_type'],
+      reference_number: String(r.reference_number),
+      issuer: String(r.issuer),
+      due_date: String(r.due_date),
+      alert_days_before: toNum(r.alert_days_before, 30),
+      annual_cost_eur: toNum(r.annual_cost_eur),
+      status: r.status as ComplianceDeadline['status'],
+      notes: String(r.notes || ''),
+    })),
+    fuelMileageLogs: fuelRows.map((r) => ({
+      id: toNum(r.id),
+      unit_id: toNum(r.unit_id),
+      log_date: String(r.log_date),
+      odometer_km: toNum(r.odometer_km),
+      km_traveled: toNum(r.km_traveled),
+      engine_hours: toNum(r.engine_hours),
+      hours_worked: toNum(r.hours_worked),
+      fuel_liters: toNum(r.fuel_liters),
+      fuel_price_eur_l: toNum(r.fuel_price_eur_l),
+      total_fuel_cost_eur: toNum(r.total_fuel_cost_eur),
+      other_expense_eur: toNum(r.other_expense_eur),
+      driver_name: String(r.driver_name),
+      notes: String(r.notes || ''),
+    })),
+    workers,
+    attendanceLogs: attendanceRows.map((r) => ({
+      id: toNum(r.id),
+      worker_id: toNum(r.worker_id),
+      work_date: String(r.work_date),
+      work_center: String(r.work_center),
+      role_performed: (r.role_performed || 'planta') as AttendanceLog['role_performed'],
+      labor: String(r.labor || ''),
+      work_zone: String(r.work_zone || ''),
+      used_equipment: String(r.used_equipment || ''),
+      used_unit_ids: String(r.used_unit_ids || '')
+        .split(',')
+        .map((x) => Number(x.trim()))
+        .filter((n) => Number.isFinite(n) && n > 0),
+      shift_label: String(r.shift_label),
+      clock_in: String(r.clock_in),
+      clock_out: r.clock_out ? String(r.clock_out) : null,
+      break_minutes: toNum(r.break_minutes),
+      worked_hours: toNum(r.worked_hours),
+      overtime_hours: toNum(r.overtime_hours),
+      status: r.status as AttendanceLog['status'],
+      notes: String(r.notes || ''),
+    })),
+    documents: documentRows.map((r) => ({
+      id: toNum(r.id),
+      title: String(r.title),
+      category: (r.category || 'Calidad') as DocumentCategory,
+      entity_type: (r.entity_type || 'cantera') as DocumentEntityType,
+      entity_id: r.entity_id !== undefined && r.entity_id !== null ? toNum(r.entity_id) : undefined,
+      entity_name: String(r.entity_name || ''),
+      file_url: r.file_url ? String(r.file_url) : undefined,
+      file_name: String(r.file_name || 'documento.pdf'),
+      file_size_kb: toNum(r.file_size_kb, 0),
+      issue_date: String(r.issue_date || ''),
+      expiry_date: r.expiry_date ? String(r.expiry_date) : null,
+      tags: String(r.tags || '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
+      notes: String(r.notes || ''),
+      uploaded_by: String(r.uploaded_by || 'Administrador'),
+      created_at: String(r.created_at || ''),
+    })),
+    appUsers,
+    userPasswordHashes,
+    workerPinHashes,
+    settings,
+  };
+}
+
+export async function restoreErpBackupBundle(
+  incoming: Partial<ErpBackupBundle>,
+  options: ErpRestoreOptions,
+): Promise<ErpRestoreResult> {
+  const current = await exportErpBackupBundle();
+  let photosApplied = 0;
+
+  // Build final settings combining options.restoreConfig & options.restorePhotos
+  const baseSettings = options.restoreConfig && incoming.settings
+    ? mergeSettings(incoming.settings)
+    : mergeSettings(current.settings);
+
+  let finalSettings = mergeSettings(baseSettings);
+
+  if (options.restorePhotos && incoming.settings) {
+    if (incoming.settings.general?.company_logo_url !== undefined) {
+      finalSettings.general.company_logo_url = incoming.settings.general.company_logo_url;
+      if (incoming.settings.general.company_logo_url) photosApplied++;
+    }
+    const incomingCenterMaps = incoming.settings.general?.work_center_maps ?? [];
+    if (incomingCenterMaps.length > 0) {
+      const existingMaps = finalSettings.general.work_center_maps ?? [];
+      finalSettings.general.work_center_maps = existingMaps.map((m) => {
+        const match = incomingCenterMaps.find((im) => im.work_center === m.work_center);
+        if (match?.photo_url) {
+          photosApplied++;
+          return { ...m, photo_url: match.photo_url };
+        }
+        return m;
+      });
+    }
+    const incomingStockMaps = incoming.settings.inventory?.stockpile_zone_maps ?? [];
+    if (incomingStockMaps.length > 0) {
+      const existingStockMaps = finalSettings.inventory.stockpile_zone_maps ?? [];
+      finalSettings.inventory.stockpile_zone_maps = existingStockMaps.map((m) => {
+        const match = incomingStockMaps.find((im) => im.stockpile_zone === m.stockpile_zone);
+        if (match?.photo_url) {
+          photosApplied++;
+          return { ...m, photo_url: match.photo_url };
+        }
+        return m;
+      });
+    }
+  } else if (!options.restorePhotos && options.restoreConfig) {
+    // Preserve existing photos when restoring config without photos
+    finalSettings.general.company_logo_url = current.settings.general.company_logo_url;
+    const curCenterMaps = current.settings.general.work_center_maps ?? [];
+    finalSettings.general.work_center_maps = (finalSettings.general.work_center_maps ?? []).map((m) => {
+      const curMatch = curCenterMaps.find((cm) => cm.work_center === m.work_center);
+      return curMatch ? { ...m, photo_url: curMatch.photo_url } : { ...m, photo_url: '' };
+    });
+    const curStockMaps = current.settings.inventory.stockpile_zone_maps ?? [];
+    finalSettings.inventory.stockpile_zone_maps = (finalSettings.inventory.stockpile_zone_maps ?? []).map((m) => {
+      const curMatch = curStockMaps.find((cm) => cm.stockpile_zone === m.stockpile_zone);
+      return curMatch ? { ...m, photo_url: curMatch.photo_url } : { ...m, photo_url: '' };
+    });
+  }
+
+  // Merge workers & fleet photos according to options
+  const incomingWorkers = Array.isArray(incoming.workers) ? incoming.workers : [];
+  const incomingFleet = Array.isArray(incoming.fleetUnits) ? incoming.fleetUnits : [];
+
+  let finalWorkers: Worker[] = current.workers;
+  let finalFleet: FleetUnit[] = current.fleetUnits;
+
+  if (options.restoreData) {
+    finalWorkers = incomingWorkers.map((w) => {
+      if (options.restorePhotos) {
+        if (w.photo_url) photosApplied++;
+        return { ...w };
+      }
+      const existing = current.workers.find(
+        (cw) => cw.id === w.id || cw.employee_code === w.employee_code,
+      );
+      return { ...w, photo_url: existing?.photo_url || '' };
+    });
+    finalFleet = incomingFleet.map((u) => {
+      if (options.restorePhotos) {
+        if (u.image_url) photosApplied++;
+        return { ...u };
+      }
+      const existing = current.fleetUnits.find(
+        (cu) => cu.id === u.id || cu.internal_code === u.internal_code,
+      );
+      return { ...u, image_url: existing?.image_url || '' };
+    });
+  } else if (options.restorePhotos) {
+    finalWorkers = current.workers.map((cw) => {
+      const match = incomingWorkers.find(
+        (iw) => iw.id === cw.id || iw.employee_code === cw.employee_code,
+      );
+      if (match?.photo_url !== undefined) {
+        if (match.photo_url) photosApplied++;
+        return { ...cw, photo_url: match.photo_url };
+      }
+      return cw;
+    });
+    finalFleet = current.fleetUnits.map((cu) => {
+      const match = incomingFleet.find(
+        (iu) => iu.id === cu.id || iu.internal_code === cu.internal_code,
+      );
+      if (match?.image_url !== undefined) {
+        if (match.image_url) photosApplied++;
+        return { ...cu, image_url: match.image_url };
+      }
+      return cu;
+    });
+  }
+
+  const finalStockpiles = options.restoreData && Array.isArray(incoming.stockpiles)
+    ? incoming.stockpiles
+    : current.stockpiles;
+  const stockpileIds = new Set(finalStockpiles.map((s) => s.id));
+
+  const finalMovements = options.restoreData && Array.isArray(incoming.stockMovements)
+    ? incoming.stockMovements.filter((m) => stockpileIds.has(m.stockpile_id))
+    : current.stockMovements;
+
+  const finalProduction = options.restoreData && Array.isArray(incoming.productionLogs)
+    ? incoming.productionLogs.filter((p) => stockpileIds.has(p.stockpile_id))
+    : current.productionLogs;
+
+  const fleetIds = new Set(finalFleet.map((u) => u.id));
+
+  const finalMaint = options.restoreData && Array.isArray(incoming.maintenanceTasks)
+    ? incoming.maintenanceTasks.filter((t) => fleetIds.has(t.unit_id))
+    : current.maintenanceTasks;
+
+  const finalDeadlines = options.restoreData && Array.isArray(incoming.complianceDeadlines)
+    ? incoming.complianceDeadlines.filter((d) => fleetIds.has(d.unit_id))
+    : current.complianceDeadlines;
+
+  const finalFuel = options.restoreData && Array.isArray(incoming.fuelMileageLogs)
+    ? incoming.fuelMileageLogs.filter((f) => fleetIds.has(f.unit_id))
+    : current.fuelMileageLogs;
+
+  const workerIds = new Set(finalWorkers.map((w) => w.id));
+
+  const finalAttendance = options.restoreData && Array.isArray(incoming.attendanceLogs)
+    ? incoming.attendanceLogs.filter((a) => workerIds.has(a.worker_id))
+    : current.attendanceLogs;
+
+  const finalDocuments = options.restoreData && Array.isArray(incoming.documents)
+    ? incoming.documents
+    : (current.documents ?? []);
+
+  const finalUsers = options.restoreData && Array.isArray(incoming.appUsers)
+    ? incoming.appUsers
+    : current.appUsers;
+
+  const finalUserHashes = options.restoreData && incoming.userPasswordHashes
+    ? incoming.userPasswordHashes
+    : current.userPasswordHashes;
+
+  const finalWorkerPinHashes = options.restoreData && incoming.workerPinHashes
+    ? incoming.workerPinHashes
+    : current.workerPinHashes;
+
+  if (!isMariaDbConfigured()) {
+    const nextStore: LocalStoreInternal = {
+      stockpiles: finalStockpiles,
+      stockMovements: finalMovements,
+      productionLogs: finalProduction,
+      fleetUnits: finalFleet,
+      maintenanceTasks: finalMaint,
+      complianceDeadlines: finalDeadlines,
+      fuelMileageLogs: finalFuel,
+      workers: finalWorkers,
+      attendanceLogs: finalAttendance,
+      documents: finalDocuments,
+      appUsers: finalUsers,
+      settings: finalSettings,
+      _userPasswordHashes: finalUserHashes,
+      _workerPinHashes: finalWorkerPinHashes,
+    };
+    ensureDefaultAdminLocal(nextStore);
+    await writeLocalStore(nextStore);
+
+    return {
+      storageEngine: 'local-preview',
+      restoredData: options.restoreData,
+      restoredPhotos: options.restorePhotos,
+      restoredConfig: options.restoreConfig,
+      counts: {
+        stockpiles: nextStore.stockpiles.length,
+        stockMovements: nextStore.stockMovements.length,
+        productionLogs: nextStore.productionLogs.length,
+        fleetUnits: nextStore.fleetUnits.length,
+        maintenanceTasks: nextStore.maintenanceTasks.length,
+        complianceDeadlines: nextStore.complianceDeadlines.length,
+        fuelMileageLogs: nextStore.fuelMileageLogs.length,
+        workers: nextStore.workers.length,
+        attendanceLogs: nextStore.attendanceLogs.length,
+        appUsers: nextStore.appUsers.length,
+        photosApplied,
+      },
+    };
+  }
+
+  await ensureMariaDbSchema({ force: true, seedIfEmpty: false });
+  const pool = getPool();
+  const conn = await pool.getConnection();
+
+  try {
+    await conn.beginTransaction();
+    await conn.query('SET FOREIGN_KEY_CHECKS = 0');
+
+    if (options.restoreData) {
+      await conn.execute('DELETE FROM attendance_logs');
+      await conn.execute('DELETE FROM workers');
+      await conn.execute('DELETE FROM fuel_mileage_logs');
+      await conn.execute('DELETE FROM compliance_deadlines');
+      await conn.execute('DELETE FROM maintenance_tasks');
+      await conn.execute('DELETE FROM fleet_units');
+      await conn.execute('DELETE FROM production_logs');
+      await conn.execute('DELETE FROM stock_movements');
+      await conn.execute('DELETE FROM stockpiles');
+      await conn.execute('DELETE FROM documents');
+      await conn.execute('DELETE FROM app_users');
+
+      for (const sp of finalStockpiles) {
+        await conn.execute(
+          `INSERT INTO stockpiles (id, code, material_name, granulometry, zone_location, current_tons, density_t_m3, current_m3, max_capacity_tons, min_alert_tons, unit_price_eur, unit_cost_eur)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            sp.id,
+            sp.code,
+            sp.material_name,
+            sp.granulometry,
+            sp.zone_location,
+            sp.current_tons,
+            sp.density_t_m3,
+            sp.current_m3,
+            sp.max_capacity_tons,
+            sp.min_alert_tons,
+            sp.unit_price_eur,
+            sp.unit_cost_eur,
+          ],
+        );
+      }
+
+      for (const mv of finalMovements) {
+        await conn.execute(
+          `INSERT INTO stock_movements (id, stockpile_id, movement_type, tons, reference_doc, destination_or_source, movement_date, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            mv.id,
+            mv.stockpile_id,
+            mv.movement_type,
+            mv.tons,
+            mv.reference_doc,
+            mv.destination_or_source,
+            toSqlDate(mv.movement_date),
+            mv.notes ?? '',
+          ],
+        );
+      }
+
+      for (const pl of finalProduction) {
+        await conn.execute(
+          `INSERT INTO production_logs (id, batch_code, production_date, shift, stockpile_id, primary_machine, tons_produced, operating_hours, energy_cost_eur, blasting_cost_eur, wear_parts_cost_eur, labor_cost_eur, maintenance_alloc_eur, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            pl.id,
+            pl.batch_code,
+            toSqlDate(pl.production_date),
+            pl.shift,
+            pl.stockpile_id,
+            pl.primary_machine,
+            pl.tons_produced,
+            pl.operating_hours,
+            pl.energy_cost_eur,
+            pl.blasting_cost_eur,
+            pl.wear_parts_cost_eur,
+            pl.labor_cost_eur,
+            pl.maintenance_alloc_eur,
+            pl.notes ?? '',
+          ],
+        );
+      }
+
+      for (const u of finalFleet) {
+        await conn.execute(
+          `INSERT INTO fleet_units (id, internal_code, category, brand_model, license_plate, vin_chassis, year, assigned_driver, quarry_zone, status, current_km, current_hours, fuel_type, acquisition_date, image_url, daily_notes, contract_provider, contract_start_date, contract_end_date, contract_rate_eur, contract_billing_unit, includes_driver, includes_fuel, includes_repairs, contract_notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            u.id,
+            u.internal_code,
+            u.category,
+            u.brand_model,
+            u.license_plate,
+            u.vin_chassis,
+            u.year,
+            u.assigned_driver,
+            u.quarry_zone,
+            u.status,
+            u.current_km,
+            u.current_hours,
+            u.fuel_type,
+            toSqlDate(u.acquisition_date),
+            u.image_url ?? '',
+            u.daily_notes ?? '',
+            u.contract_provider ?? null,
+            u.contract_start_date ? toSqlDate(u.contract_start_date) : null,
+            u.contract_end_date ? toSqlDate(u.contract_end_date) : null,
+            u.contract_rate_eur ?? 0,
+            u.contract_billing_unit ?? 'mes',
+            u.includes_driver ? 1 : 0,
+            u.includes_fuel ? 1 : 0,
+            u.includes_repairs ? 1 : 0,
+            u.contract_notes ?? '',
+          ],
+        );
+      }
+
+      for (const mt of finalMaint) {
+        await conn.execute(
+          `INSERT INTO maintenance_tasks (id, unit_id, task_type, title, description, status, priority, scheduled_date, completed_date, odometer_km, engine_hours, parts_cost_eur, labor_cost_eur, workshop_provider)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            mt.id,
+            mt.unit_id,
+            mt.task_type,
+            mt.title,
+            mt.description,
+            mt.status,
+            mt.priority,
+            toSqlDate(mt.scheduled_date),
+            mt.completed_date ? toSqlDate(mt.completed_date) : null,
+            mt.odometer_km,
+            mt.engine_hours,
+            mt.parts_cost_eur,
+            mt.labor_cost_eur,
+            mt.workshop_provider,
+          ],
+        );
+      }
+
+      for (const dl of finalDeadlines) {
+        await conn.execute(
+          `INSERT INTO compliance_deadlines (id, unit_id, deadline_type, reference_number, issuer, due_date, alert_days_before, annual_cost_eur, status, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            dl.id,
+            dl.unit_id,
+            dl.deadline_type,
+            dl.reference_number,
+            dl.issuer,
+            toSqlDate(dl.due_date),
+            dl.alert_days_before,
+            dl.annual_cost_eur,
+            dl.status,
+            dl.notes ?? '',
+          ],
+        );
+      }
+
+      for (const fl of finalFuel) {
+        await conn.execute(
+          `INSERT INTO fuel_mileage_logs (id, unit_id, log_date, odometer_km, km_traveled, engine_hours, hours_worked, fuel_liters, fuel_price_eur_l, total_fuel_cost_eur, other_expense_eur, driver_name, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            fl.id,
+            fl.unit_id,
+            toSqlDate(fl.log_date),
+            fl.odometer_km,
+            fl.km_traveled,
+            fl.engine_hours,
+            fl.hours_worked,
+            fl.fuel_liters,
+            fl.fuel_price_eur_l,
+            fl.total_fuel_cost_eur,
+            fl.other_expense_eur,
+            fl.driver_name,
+            fl.notes ?? '',
+          ],
+        );
+      }
+
+      for (const w of finalWorkers) {
+        const pinHash = finalWorkerPinHashes[w.id] ?? null;
+        await conn.execute(
+          `INSERT INTO workers (id, employee_code, full_name, role_type, work_center, scheduled_shift, daily_contract_hours, pin_hash, photo_url, active, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            w.id,
+            w.employee_code,
+            w.full_name,
+            w.role_type,
+            w.work_center,
+            w.scheduled_shift,
+            w.daily_contract_hours,
+            pinHash,
+            w.photo_url ?? '',
+            w.active ? 1 : 0,
+            w.status ?? (w.active ? 'activo' : 'baja'),
+          ],
+        );
+      }
+
+      for (const al of finalAttendance) {
+        await conn.execute(
+          `INSERT INTO attendance_logs (id, worker_id, work_date, work_center, role_performed, labor, work_zone, used_equipment, used_unit_ids, shift_label, clock_in, clock_out, break_minutes, worked_hours, overtime_hours, status, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            al.id,
+            al.worker_id,
+            toSqlDate(al.work_date),
+            al.work_center,
+            al.role_performed,
+            al.labor ?? '',
+            al.work_zone ?? '',
+            al.used_equipment ?? '',
+            (al.used_unit_ids ?? []).join(','),
+            al.shift_label,
+            al.clock_in,
+            al.clock_out ?? null,
+            al.break_minutes,
+            al.worked_hours,
+            al.overtime_hours,
+            al.status,
+            al.notes ?? '',
+          ],
+        );
+      }
+
+      for (const doc of finalDocuments) {
+        await conn.execute(
+          `INSERT INTO documents (id, title, category, entity_type, entity_id, entity_name, file_url, file_name, file_size_kb, issue_date, expiry_date, tags, notes, uploaded_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            doc.id,
+            doc.title,
+            doc.category,
+            doc.entity_type,
+            doc.entity_id ?? null,
+            doc.entity_name ?? '',
+            doc.file_url ?? null,
+            doc.file_name ?? 'documento.pdf',
+            Math.round(doc.file_size_kb ?? 0),
+            toSqlDate(doc.issue_date),
+            doc.expiry_date ? toSqlDate(doc.expiry_date) : null,
+            Array.isArray(doc.tags) ? doc.tags.join(', ') : '',
+            doc.notes ?? '',
+            doc.uploaded_by ?? 'Administrador',
+          ],
+        );
+      }
+
+      for (const u of finalUsers) {
+        const pwdHash = finalUserHashes[u.id] || hashSecret(getDefaultAdminPassword());
+        await conn.execute(
+          `INSERT INTO app_users (id, username, full_name, email, role, password_hash, active, last_login_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            u.id,
+            u.username,
+            u.full_name,
+            u.email ?? '',
+            u.role,
+            pwdHash,
+            u.active ? 1 : 0,
+            toSqlDateTime(u.last_login_at),
+          ],
+        );
+      }
+    } else if (options.restorePhotos) {
+      for (const w of finalWorkers) {
+        await conn.execute('UPDATE workers SET photo_url = ? WHERE id = ?', [
+          w.photo_url ?? '',
+          w.id,
+        ]);
+      }
+      for (const u of finalFleet) {
+        await conn.execute('UPDATE fleet_units SET image_url = ? WHERE id = ?', [
+          u.image_url ?? '',
+          u.id,
+        ]);
+      }
+    }
+
+    if (options.restoreConfig || options.restorePhotos) {
+      await conn.execute(
+        `INSERT INTO erp_settings (id, settings_json)
+         VALUES (1, ?)
+         ON DUPLICATE KEY UPDATE settings_json = VALUES(settings_json)`,
+        [JSON.stringify(finalSettings)],
+      );
+    }
+
+    await conn.query('SET FOREIGN_KEY_CHECKS = 1');
+    await conn.commit();
+  } catch (err) {
+    await conn.query('SET FOREIGN_KEY_CHECKS = 1').catch(() => undefined);
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+
+  await ensureDefaultAdminMariaDb(pool);
+
+  return {
+    storageEngine: 'mariadb',
+    restoredData: options.restoreData,
+    restoredPhotos: options.restorePhotos,
+    restoredConfig: options.restoreConfig,
+    counts: {
+      stockpiles: finalStockpiles.length,
+      stockMovements: finalMovements.length,
+      productionLogs: finalProduction.length,
+      fleetUnits: finalFleet.length,
+      maintenanceTasks: finalMaint.length,
+      complianceDeadlines: finalDeadlines.length,
+      fuelMileageLogs: finalFuel.length,
+      workers: finalWorkers.length,
+      attendanceLogs: finalAttendance.length,
+      appUsers: finalUsers.length,
+      photosApplied,
+    },
+  };
 }

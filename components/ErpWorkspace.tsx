@@ -7,6 +7,7 @@ import {
   ClipboardClock,
   Download,
   Factory,
+  Files,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -30,9 +31,11 @@ import { ProductionView } from './ProductionView';
 import { InventoryView } from './InventoryView';
 import { FleetHub, type FleetSubTab } from './FleetHub';
 import { AttendanceView } from './AttendanceView';
+import { DocumentManagementView } from './DocumentManagementView';
 import { AdminView } from './AdminView';
 import { FleetUnitDrawer } from './FleetUnitDrawer';
 import { BrandLogo, BrandWordmark } from './BrandMark';
+import { DEFAULT_APP_LOGO_URL, DEFAULT_APP_NAME, DEFAULT_APP_VERSION } from '@/lib/brand';
 
 const BASE_NAV_ITEMS: {
   id: NavTab;
@@ -70,6 +73,12 @@ const BASE_NAV_ITEMS: {
     label: 'Control de Presencia',
     subtitle: 'Fichajes, zonas y equipos',
     icon: UserCheck,
+  },
+  {
+    id: 'documentos',
+    label: 'Gestión Documental',
+    subtitle: 'Calidad, PRL, ambiental y permisos',
+    icon: Files,
   },
   {
     id: 'administracion',
@@ -158,6 +167,13 @@ export function ErpWorkspace({
   const presencePerms = getModulePermissions(
     currentUser.role,
     'presencia',
+    rolePermissions,
+    userPermissions,
+    currentUser.userId,
+  );
+  const documentosPerms = getModulePermissions(
+    currentUser.role,
+    'documentos',
     rolePermissions,
     userPermissions,
     currentUser.userId,
@@ -317,17 +333,28 @@ export function ErpWorkspace({
           <div className="h-16 px-4 border-b border-slate-800 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <BrandLogo
-                src={data.settings.app_config?.logo_url}
-                alt={data.settings.app_config?.app_name || 'MINETRACE'}
+                src={DEFAULT_APP_LOGO_URL}
+                alt={DEFAULT_APP_NAME}
                 className="h-9 w-auto max-w-[60px] object-contain shrink-0"
               />
               <div className="min-w-0">
-                <div className="text-base leading-tight truncate">
-                  <BrandWordmark name={data.settings.app_config?.app_name} theme="dark" />
+                <div className="flex items-baseline gap-1.5 text-base leading-tight truncate">
+                  <BrandWordmark name={DEFAULT_APP_NAME} theme="dark" />
                 </div>
                 {data.settings.general.company_name && (
-                  <div className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
-                    {data.settings.general.company_name}
+                  <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                    {data.settings.general.company_logo_url && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={data.settings.general.company_logo_url}
+                        alt={data.settings.general.company_name}
+                        referrerPolicy="no-referrer"
+                        className="h-3.5 w-auto max-w-[24px] object-contain rounded-xs bg-white/95 px-0.5 shrink-0"
+                      />
+                    )}
+                    <span className="text-[11px] text-slate-400 truncate leading-tight">
+                      {data.settings.general.company_name}
+                    </span>
                   </div>
                 )}
               </div>
@@ -375,37 +402,10 @@ export function ErpWorkspace({
               );
             })}
           </nav>
-
-          {/* Direct Worker Portal Entry */}
-          <div className="px-3 pt-3 mt-2 border-t border-slate-800">
-            <p className="px-2 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">
-              Acceso Trabajadores
-            </p>
-            <Link
-              href="/fichaje"
-              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-left bg-slate-800/80 text-amber-300 hover:bg-slate-800 hover:text-amber-200 transition-colors"
-            >
-              <ClipboardClock className="h-4 w-4 shrink-0" />
-              <div className="min-w-0">
-                <div className="text-sm font-medium leading-tight whitespace-nowrap truncate">
-                  Portal Trabajadores
-                </div>
-                <div className="text-xs text-slate-400 truncate">
-                  Acceso único por PIN
-                </div>
-              </div>
-            </Link>
-          </div>
         </div>
 
         {/* Bottom Session + Operational Summary */}
         <div className="p-4 border-t border-slate-800 text-xs text-slate-400 space-y-2.5">
-          <div className="pb-2 border-b border-slate-800">
-            <div className="font-medium text-slate-100 truncate">{currentUser.fullName}</div>
-            <div className="text-[11px] text-amber-400 truncate">
-              {getAppUserRoleLabel(currentUser.role)} · @{currentUser.username}
-            </div>
-          </div>
 
           <div className="flex items-center justify-between">
             <span>Avisos activos</span>
@@ -456,21 +456,32 @@ export function ErpWorkspace({
             </button>
             <div className="flex items-center gap-2.5 text-sm min-w-0">
               <BrandLogo
-                src={data.settings.app_config?.logo_url}
-                alt={data.settings.app_config?.app_name || 'MINETRACE'}
+                src={DEFAULT_APP_LOGO_URL}
+                alt={DEFAULT_APP_NAME}
                 className="h-8 w-auto max-w-[54px] object-contain shrink-0"
               />
               <BrandWordmark
-                name={data.settings.app_config?.app_name}
+                name={DEFAULT_APP_NAME}
                 theme="light"
                 className="text-base shrink-0"
               />
               <span className="text-slate-300 hidden md:inline shrink-0" aria-hidden="true">
                 /
               </span>
-              <span className="font-medium text-slate-700 hidden md:inline truncate">
-                {data.settings.general.company_name}
-              </span>
+              <div className="hidden md:flex items-center gap-2 min-w-0">
+                {data.settings.general.company_logo_url && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={data.settings.general.company_logo_url}
+                    alt={data.settings.general.company_name}
+                    referrerPolicy="no-referrer"
+                    className="h-6 w-auto max-w-[44px] object-contain shrink-0"
+                  />
+                )}
+                <span className="font-medium text-slate-700 truncate">
+                  {data.settings.general.company_name}
+                </span>
+              </div>
               <span className="text-slate-300 hidden sm:inline shrink-0" aria-hidden="true">
                 /
               </span>
@@ -580,6 +591,13 @@ export function ErpWorkspace({
                     initialSubTab={attendanceSubTab}
                   />
                 )}
+                {effectiveTab === 'documentos' && (
+                  <DocumentManagementView
+                    data={data}
+                    onRefresh={refreshSnapshot}
+                    permissions={documentosPerms}
+                  />
+                )}
                 {effectiveTab === 'administracion' && adminPerms.read && (
                   <AdminView
                     data={data}
@@ -591,6 +609,12 @@ export function ErpWorkspace({
             </AnimatePresence>
           )}
         </main>
+
+        <footer className="px-4 sm:px-6 lg:px-8 py-2.5 border-t border-slate-200 bg-white/80 flex items-center justify-end">
+          <span className="text-xs font-mono text-slate-500">
+            {DEFAULT_APP_VERSION}
+          </span>
+        </footer>
       </div>
 
       {/* Unified Vehicle/Machinery Drawer */}

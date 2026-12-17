@@ -75,7 +75,9 @@ export async function PUT(req: NextRequest) {
 
     const clean: ErpSettings = {
       general: {
-        company_name: sanitizeText(body.general?.company_name, 140) || DEFAULT_APP_NAME,
+        company_name:
+          sanitizeText(body.general?.company_name, 140) ||
+          DEFAULT_ERP_SETTINGS.general.company_name,
         company_logo_url: sanitizeImageUrl(body.general?.company_logo_url),
         quarry_cif: sanitizeText(body.general?.quarry_cif, 32).toUpperCase(),
         address: sanitizeText(body.general?.address, 180),
@@ -92,8 +94,8 @@ export async function PUT(req: NextRequest) {
         work_center_maps: existingSettings.general.work_center_maps ?? [],
       },
       app_config: {
-        app_name: sanitizeText(body.app_config?.app_name, 80) || DEFAULT_APP_NAME,
-        logo_url: sanitizeImageUrl(body.app_config?.logo_url) || DEFAULT_APP_LOGO_URL,
+        app_name: DEFAULT_APP_NAME,
+        logo_url: DEFAULT_APP_LOGO_URL,
         sql: {
           host: sanitizeText(body.app_config?.sql?.host, 180) || '192.168.30.100',
           port: Math.max(1, Math.min(65535, sanitizeInt(body.app_config?.sql?.port, 3306))),

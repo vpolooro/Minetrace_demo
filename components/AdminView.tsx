@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   KeyRound,
   Layers,
+  Lock,
   Mail,
   Pencil,
   Plus,
@@ -54,10 +55,9 @@ import {
   AdminPresenceRecordsPanel,
 } from '@/components/admin/AdminSectionEditors';
 import { AccessControlEditor } from '@/components/admin/AccessControlEditor';
+import { BackupRestorePanel } from '@/components/admin/BackupRestorePanel';
 import { BrandLogo, BrandWordmark } from '@/components/BrandMark';
-import { PdfExportButton } from '@/components/PdfExportButton';
-import { DEFAULT_APP_LOGO_URL } from '@/lib/brand';
-import { downloadErpPdfReport } from '@/lib/pdf-reports';
+import { DEFAULT_APP_LOGO_URL, DEFAULT_APP_NAME, DEFAULT_APP_VERSION } from '@/lib/brand';
 import { WorkCenterMapBoard } from '@/components/WorkCenterMapBoard';
 import { StockpileZoneMapBoard } from '@/components/StockpileZoneMapBoard';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
@@ -488,26 +488,6 @@ export function AdminView({
     }
   }
 
-  async function handleLogoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setErrorMsg('');
-    try {
-      const dataUrl = await processAppLogoImage(file);
-      setSettings((prev) => ({
-        ...prev,
-        app_config: { ...prev.app_config, logo_url: dataUrl },
-      }));
-      setStatusMsg(
-        'Logotipo de aplicación cargado en vista previa. Pulse "Guardar Configuración" para aplicarlo.',
-      );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error al procesar el logotipo.');
-    } finally {
-      e.target.value = '';
-    }
-  }
-
   async function handleCompanyLogoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -519,44 +499,13 @@ export function AdminView({
         general: { ...prev.general, company_logo_url: dataUrl },
       }));
       setStatusMsg(
-        'Logotipo de empresa cargado en la plantilla de informes PDF. Pulse "Guardar Configuración" para conservarlo.',
+        'Logotipo de empresa cargado. Pulse "Guardar Configuración de Empresa" para conservarlo.',
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error al procesar el logotipo de empresa.');
     } finally {
       e.target.value = '';
     }
-  }
-
-  async function handleDownloadSamplePdfTemplate() {
-    await downloadErpPdfReport({
-      settings,
-      title: 'Informe de Muestra · Plantilla Oficial de Reportes',
-      subtitle: 'Vista de verificación de cabecera de aplicación, identidad de empresa y tabla de datos',
-      fileName: 'plantilla_informe_minetrace',
-      orientation: 'portrait',
-      filters: [
-        { label: 'Sección', value: 'Muestra de plantilla corporativa' },
-        { label: 'Centros', value: (settings.general.work_centers ?? []).slice(0, 2).join(', ') || 'Todos' },
-      ],
-      stats: [
-        { label: 'Acopios Activos', value: String(data.stockpiles.length) },
-        { label: 'Unidades Flota', value: String(data.fleetUnits.length) },
-        { label: 'Trabajadores', value: String(data.workers.length) },
-      ],
-      columns: [
-        { header: 'Código', width: 24 },
-        { header: 'Concepto / Elemento' },
-        { header: 'Ubicación / Zona' },
-        { header: 'Existencias', align: 'right', width: 32 },
-      ],
-      rows: data.stockpiles.slice(0, 5).map((sp) => [
-        sp.code,
-        `${sp.material_name} (${sp.granulometry})`,
-        sp.zone_location,
-        `${sp.current_tons.toLocaleString('es-ES')} t`,
-      ]),
-    });
   }
 
   async function handleNewWorkerPhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -875,7 +824,7 @@ export function AdminView({
       id: 'presencia',
       group: 'modulos',
       label: 'Control de Presencia',
-      subtitle: 'Jornada, pausas y portal móvil',
+      subtitle: 'Jornada, plano de zonas y portal móvil',
       icon: ClipboardClock,
     },
     {
@@ -1021,59 +970,95 @@ export function AdminView({
               {/* Branding, Logo & Corporate Data */}
               <CollapsibleSection
                 title="Identidad de Empresa, Logotipo y Datos Corporativos"
-                subtitle="El nombre y logotipo de la empresa se muestran en la cabecera de todas las páginas del ERP y del portal móvil de trabajadores"
+                subtitle="El nombre y logotipo de la aplicación MINETRACE son fijos e invariables. Personalice aquí el nombre, logotipo propio y datos fiscales de su empresa."
                 icon={<Building2 className="h-4 w-4 text-amber-400" aria-hidden="true" />}
                 defaultOpen={false}
                 contentClassName="p-5 space-y-5"
               >
 
+                {/* Fixed Application Identity vs Editable Company Identity */}
+                <div className="rounded-lg border border-slate-200 bg-slate-900 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <BrandLogo
+                      src={DEFAULT_APP_LOGO_URL}
+                      alt={DEFAULT_APP_NAME}
+                      className="h-9 w-auto max-w-[60px] object-contain shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-base leading-tight truncate">
+                        <BrandWordmark name={DEFAULT_APP_NAME} theme="dark" />
+                        <span className="text-[11px] font-mono text-slate-300 bg-slate-800 px-1.5 py-0.5 rounded border border-slate-700">
+                          {DEFAULT_APP_VERSION}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                        Aplicación oficial del sistema · Identidad fija
+                      </div>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium bg-slate-800 text-slate-300 border border-slate-700 rounded-md whitespace-nowrap">
+                    <Lock className="h-3 w-3 text-amber-400" aria-hidden="true" />
+                    <span>Nombre y logo de aplicación bloqueados</span>
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
                   <div className="md:col-span-5 space-y-3">
-                    <div className="rounded-lg border border-slate-200 bg-slate-900 px-4 py-5 flex items-center gap-3.5 min-h-[96px]">
-                      <BrandLogo
-                        src={settings.app_config.logo_url}
-                        alt={settings.app_config.app_name || 'MINETRACE'}
-                        className="h-12 w-auto max-w-[84px] object-contain shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-lg leading-tight truncate">
-                          <BrandWordmark name={settings.app_config.app_name} theme="dark" />
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-4 flex items-center gap-3.5 min-h-[96px]">
+                      {settings.general.company_logo_url ? (
+                        <img
+                          src={settings.general.company_logo_url}
+                          alt={settings.general.company_name || 'Logo de la empresa'}
+                          className="h-14 w-auto max-w-[120px] object-contain shrink-0 rounded bg-white p-1 border border-slate-200"
+                        />
+                      ) : (
+                        <div className="h-14 w-14 rounded-md bg-slate-900 text-white flex flex-col items-center justify-center shrink-0 relative overflow-hidden">
+                          <span className="absolute top-1.5 inset-x-2 h-0.5 bg-amber-500 rounded-full" />
+                          <span className="text-base font-bold tracking-wide mt-0.5">
+                            {getInitials(settings.general.company_name || 'EM')}
+                          </span>
                         </div>
-                        <div className="text-xs font-medium text-slate-300 truncate mt-0.5">
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">
+                          Logotipo de Empresa
+                        </div>
+                        <div className="text-sm font-bold text-slate-900 truncate mt-0.5">
                           {settings.general.company_name || 'Nombre de la Empresa'}
                         </div>
-                        <div className="text-[10px] text-slate-400 truncate mt-0.5">
-                          Vista previa de cabecera global
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                          Visible en cabecera, portales e informes PDF
                         </div>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 cursor-pointer transition-colors">
+                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-500 text-slate-950 rounded-md hover:bg-amber-400 cursor-pointer transition-colors">
                         <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Subir Otro Logo</span>
+                        <span>
+                          {settings.general.company_logo_url
+                            ? 'Cambiar Logo de Empresa'
+                            : 'Subir Logo de Empresa'}
+                        </span>
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp"
-                          onChange={handleLogoFileChange}
+                          onChange={handleCompanyLogoFileChange}
                           className="hidden"
                         />
                       </label>
-                      {settings.app_config.logo_url !== DEFAULT_APP_LOGO_URL && (
+                      {settings.general.company_logo_url && (
                         <button
                           type="button"
                           onClick={() =>
                             setSettings({
                               ...settings,
-                              app_config: {
-                                ...settings.app_config,
-                                logo_url: DEFAULT_APP_LOGO_URL,
-                              },
+                              general: { ...settings.general, company_logo_url: '' },
                             })
                           }
                           className="px-3 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100"
                         >
-                          Restaurar logo MINETRACE
+                          Quitar Logo Empresa
                         </button>
                       )}
                     </div>
@@ -1082,7 +1067,7 @@ export function AdminView({
                   <div className="md:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Nombre de la Empresa (Cabecera en todas las páginas)
+                        Nombre de la Empresa (Editable · distinto al de la aplicación)
                       </label>
                       <input
                         required
@@ -1101,22 +1086,14 @@ export function AdminView({
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Nombre Corto / Plataforma
+                      <label className="block text-xs font-medium text-slate-500 mb-1">
+                        Aplicación y Versión (Fijo)
                       </label>
                       <input
-                        required
-                        value={settings.app_config.app_name}
-                        onChange={(e) =>
-                          setSettings({
-                            ...settings,
-                            app_config: {
-                              ...settings.app_config,
-                              app_name: e.target.value,
-                            },
-                          })
-                        }
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
+                        readOnly
+                        disabled
+                        value={`${DEFAULT_APP_NAME} · ${DEFAULT_APP_VERSION}`}
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-slate-100 text-slate-600 font-semibold cursor-not-allowed"
                       />
                     </div>
                     <div>
@@ -1198,144 +1175,6 @@ export function AdminView({
                         placeholder="https://www.cantera.es"
                         className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md font-mono"
                       />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Company Logo Upload & Live PDF Report Template Preview */}
-                <div className="pt-5 border-t border-slate-200 space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <h4 className="text-sm font-semibold text-slate-900">
-                        Logotipo de Empresa y Plantilla Oficial de Informes PDF
-                      </h4>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        En cada PDF descargado aparece el logo y nombre de la aplicación en pequeño arriba, y debajo el nombre y logotipo más grande de su empresa
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-amber-500 text-slate-950 font-semibold rounded-md hover:bg-amber-400 cursor-pointer transition-colors whitespace-nowrap">
-                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>
-                          {settings.general.company_logo_url
-                            ? 'Cambiar Logo Empresa'
-                            : 'Subir Logo de Empresa'}
-                        </span>
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          onChange={handleCompanyLogoFileChange}
-                          className="hidden"
-                        />
-                      </label>
-                      {settings.general.company_logo_url && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSettings({
-                              ...settings,
-                              general: { ...settings.general, company_logo_url: '' },
-                            })
-                          }
-                          className="px-3 py-2 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 whitespace-nowrap"
-                        >
-                          Quitar Logo Empresa
-                        </button>
-                      )}
-                      <PdfExportButton
-                        onExport={handleDownloadSamplePdfTemplate}
-                        label="Descargar PDF de Prueba"
-                        theme="light"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Visual Paper Preview of the PDF Template */}
-                  <div className="border border-slate-300 rounded-lg bg-white shadow-sm overflow-hidden">
-                    {/* Band 1: Small App Header */}
-                    <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <BrandLogo
-                          src={settings.app_config.logo_url}
-                          alt={settings.app_config.app_name || 'MINETRACE'}
-                          className="h-5 w-auto max-w-[36px] object-contain shrink-0"
-                        />
-                        <span className="text-xs leading-none">
-                          <BrandWordmark name={settings.app_config.app_name} theme="light" />
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap">
-                        Informe ERP · Fecha de emisión automática
-                      </span>
-                    </div>
-
-                    {/* Band 2: Larger Company Logo & Company Name Below */}
-                    <div className="px-5 py-4 border-b-2 border-slate-900 relative">
-                      <div className="absolute bottom-0 left-0 h-0.5 w-28 bg-amber-500" />
-                      <div className="flex items-center gap-4">
-                        {settings.general.company_logo_url ? (
-                          <img
-                            src={settings.general.company_logo_url}
-                            alt={settings.general.company_name || 'Logo empresa'}
-                            className="h-14 w-auto max-w-[140px] object-contain shrink-0"
-                          />
-                        ) : (
-                          <div className="h-14 w-14 rounded-md bg-slate-900 text-white flex flex-col items-center justify-center shrink-0 relative overflow-hidden">
-                            <span className="absolute top-1.5 inset-x-2 h-0.5 bg-amber-500 rounded-full" />
-                            <span className="text-base font-bold tracking-wide mt-0.5">
-                              {getInitials(settings.general.company_name || 'EM')}
-                            </span>
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="text-lg font-bold text-slate-900 leading-tight truncate">
-                            {settings.general.company_name || 'Nombre de la Empresa'}
-                          </div>
-                          <div className="text-xs text-slate-500 mt-0.5 truncate">
-                            {[
-                              settings.general.quarry_cif ? `CIF: ${settings.general.quarry_cif}` : '',
-                              settings.general.address,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ') || 'CIF y dirección corporativa'}
-                          </div>
-                          {(settings.general.phone || settings.general.email) && (
-                            <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-                              {[
-                                settings.general.phone ? `Tel: ${settings.general.phone}` : '',
-                                settings.general.email,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Band 3: Sample Report Content Preview */}
-                    <div className="px-5 py-3.5 space-y-2.5 bg-white">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-900">
-                          Título del Informe (Histórico / Listado)
-                        </span>
-                        <span className="text-[10px] font-mono text-slate-400">
-                          Página 1 de 1
-                        </span>
-                      </div>
-                      <div className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-600">
-                        Filtros aplicados: Selección múltiple activa (centros, zonas, categorías, fechas...)
-                      </div>
-                      <div className="grid grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded overflow-hidden text-[10px]">
-                        <div className="bg-slate-900 text-white font-semibold px-2.5 py-1.5">Fecha / Código</div>
-                        <div className="bg-slate-900 text-white font-semibold px-2.5 py-1.5">Concepto</div>
-                        <div className="bg-slate-900 text-white font-semibold px-2.5 py-1.5">Zona / Unidad</div>
-                        <div className="bg-slate-900 text-white font-semibold px-2.5 py-1.5 text-right">Total</div>
-                        <div className="bg-white px-2.5 py-1.5 font-mono text-slate-600">15/12/2026</div>
-                        <div className="bg-white px-2.5 py-1.5 text-slate-800">Registro filtrado #1</div>
-                        <div className="bg-white px-2.5 py-1.5 text-slate-600">Frente Calizo</div>
-                        <div className="bg-white px-2.5 py-1.5 font-mono text-right text-slate-900">1.120 t</div>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -1518,14 +1357,12 @@ export function AdminView({
               </div>
             </form>
           )}
-          {effectiveSection === 'empresa' && (
-            <WorkCenterMapBoard data={data} onRefresh={onRefresh} canEditZones={true} />
-          )}
 
           {/* =============================================================== */}
           {/* 1B. CONFIGURACIÓN DE LA APLICACIÓN (SQL MARIADB Y SMTP)         */}
           {/* =============================================================== */}
           {effectiveSection === 'aplicacion' && (
+            <div className="space-y-5">
             <form onSubmit={handleSaveSettings} className="space-y-5">
               <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <p className="text-xs text-slate-600">
@@ -2102,6 +1939,9 @@ export function AdminView({
                 </button>
               </div>
             </form>
+
+            <BackupRestorePanel onRefresh={onRefresh} />
+            </div>
           )}
 
           {/* =============================================================== */}
@@ -2574,6 +2414,9 @@ export function AdminView({
               </div>
               </CollapsibleSection>
             </form>
+          )}
+          {effectiveSection === 'presencia' && (
+            <WorkCenterMapBoard data={data} onRefresh={onRefresh} canEditZones={true} />
           )}
           {effectiveSection === 'presencia' && (
             <AdminPresenceRecordsPanel

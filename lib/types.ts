@@ -200,7 +200,29 @@ export type AppModuleId =
   | 'inventario'
   | 'flota'
   | 'presencia'
+  | 'documentos'
   | 'administracion';
+
+export type DocumentCategory = 'Calidad' | 'Ambiental' | 'Permisos' | 'PRL' | 'Otro';
+export type DocumentEntityType = 'cantera' | 'maquina' | 'cliente' | 'general';
+
+export interface DocumentItem {
+  id: number;
+  title: string;
+  category: DocumentCategory;
+  entity_type: DocumentEntityType;
+  entity_id?: number;
+  entity_name: string;
+  file_url?: string;
+  file_name: string;
+  file_size_kb: number;
+  issue_date: string;
+  expiry_date?: string | null;
+  tags: string[];
+  notes: string;
+  uploaded_by: string;
+  created_at: string;
+}
 
 export type ModulePermissionAction = 'read' | 'create' | 'modify';
 
@@ -395,6 +417,7 @@ export interface ErpSnapshot {
   fuelMileageLogs: FuelMileageLog[];
   workers: Worker[];
   attendanceLogs: AttendanceLog[];
+  documents: DocumentItem[];
   appUsers: AppUser[];
   settings: ErpSettings;
 }

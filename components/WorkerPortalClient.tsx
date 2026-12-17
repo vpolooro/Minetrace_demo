@@ -45,10 +45,12 @@ import {
   getWorkerRoleLabel,
 } from '@/lib/format';
 import { BrandLogo, BrandWordmark } from './BrandMark';
+import { DEFAULT_APP_VERSION } from '@/lib/brand';
 
 interface DirectoryInfo {
   storageEngine: 'mariadb' | 'local-preview';
   companyName: string;
+  companyLogoUrl?: string;
   appName: string;
   appLogoUrl: string;
   workers: WorkerDirectoryItem[];
@@ -624,11 +626,22 @@ export function WorkerPortalClient({
                 className="h-8 w-auto max-w-[56px] object-contain shrink-0"
               />
               <div className="min-w-0">
-                <div className="text-sm sm:text-base leading-tight truncate">
+                <div className="flex items-baseline gap-1.5 text-sm sm:text-base leading-tight truncate">
                   <BrandWordmark name={directory.appName} theme="dark" />
                 </div>
-                <div className="text-[11px] text-slate-400 truncate leading-tight">
-                  {directory.companyName}
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {directory.companyLogoUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={directory.companyLogoUrl}
+                      alt={directory.companyName}
+                      referrerPolicy="no-referrer"
+                      className="h-3.5 w-auto max-w-[24px] object-contain rounded-xs bg-white px-0.5 shrink-0"
+                    />
+                  )}
+                  <span className="text-[11px] text-slate-400 truncate leading-tight">
+                    {directory.companyName}
+                  </span>
                 </div>
               </div>
             </div>
@@ -803,6 +816,9 @@ export function WorkerPortalClient({
             </div>
           )}
         </main>
+        <footer className="w-full max-w-7xl mx-auto px-4 sm:px-6 pb-4 flex justify-end">
+          <span className="text-xs font-mono text-slate-500">{DEFAULT_APP_VERSION}</span>
+        </footer>
       </div>
     );
   }
@@ -1163,6 +1179,15 @@ export function WorkerPortalClient({
               <div className="flex items-center gap-1.5 text-[11px] truncate">
                 <BrandWordmark name={settings.app_config?.app_name} theme="dark" className="text-xs shrink-0" />
                 <span className="text-slate-600" aria-hidden="true">·</span>
+                {settings.general.company_logo_url && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={settings.general.company_logo_url}
+                    alt={settings.general.company_name}
+                    referrerPolicy="no-referrer"
+                    className="h-3.5 w-auto max-w-[24px] object-contain rounded-xs bg-white px-0.5 shrink-0"
+                  />
+                )}
                 <span className="font-medium text-slate-300 truncate">{settings.general.company_name}</span>
               </div>
               <h1 className="font-display text-sm sm:text-base font-bold tracking-tight truncate leading-tight">
@@ -2356,6 +2381,10 @@ export function WorkerPortalClient({
           </div>
         </section>
       </main>
+
+      <footer className="max-w-7xl mx-auto px-4 sm:px-6 pt-2 pb-4 flex justify-end">
+        <span className="text-xs font-mono text-slate-500">{DEFAULT_APP_VERSION}</span>
+      </footer>
 
       {/* Fixed Mobile Bottom Navigation Bar (Natural Thumb Zone, <= 8% viewport height) */}
       <nav
